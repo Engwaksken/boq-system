@@ -136,6 +136,12 @@ class Project extends Model
             ->wherePivot('organisation_id', $user->organisation_id)->exists();
     }
 
+    /** Follow-up tasks on this project. */
+    public function followUps(): HasMany
+    {
+        return $this->hasMany(FollowUp::class);
+    }
+
     public function expenses(): HasMany
     {
         return $this->hasMany(Expense::class);

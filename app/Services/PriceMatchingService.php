@@ -210,6 +210,13 @@ class PriceMatchingService
     {
         $boqItem->loadMissing('boq.project');
 
+        // An approved rate is never replaced by a catalogue price.
+        if ($boqItem->status === 'approved') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'boq_item' => 'This item is approved, so its rate cannot be changed.',
+            ]);
+        }
+
         abort_unless(
             $price->is_active
             && $price->isVisibleTo($this->organisationId($boqItem))

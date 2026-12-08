@@ -289,6 +289,12 @@ class BoqItem extends Model
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'approved'));
     }
 
+    /** Scope: items not yet approved (approved rates are only changed by a revision). */
+    public function scopeNotApproved($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'approved'));
+    }
+
     /**
      * Scope: Items that have been successfully priced.
      */

@@ -309,6 +309,9 @@ class BoqController extends Controller
         $user = $request->user();
         abort_unless($this->canAccess($boqItem->boq, $user->id, $user->organisation_id), 403);
         abort_unless($user->hasPermission('boq.edit'), 403);
+        if ($boqItem->status === 'approved') {
+            return response()->json(['success' => false, 'message' => 'This item is approved, so its rate cannot be changed.'], 422);
+        }
         $validated = $request->validate(['location' => ['required', 'string', 'max:255']]);
         $result = $gemini->suggest(['description' => $boqItem->description, 'unit' => $boqItem->unit], $validated['location'], $boqItem->currency);
         $boqItem->update(['ai_suggested_rate' => $result['suggested_rate'], 'reviewed_rate' => null, 'approved_rate' => null, 'location' => $validated['location'], 'ai_confidence' => $result['confidence'] ?? null, 'pricing_source' => config('services.ai_provider'), 'pricing_date' => now(), 'status' => 'pending', 'reviewed_by' => null, 'reviewed_at' => null, 'approved_by' => null, 'approved_at' => null, 'rejected_by' => null, 'rejected_at' => null, 'rejection_reason' => null]);
@@ -401,6 +404,9 @@ public function show(Request $request, Boq $boq): JsonResponse
         $message = $result['updated'] === 1
             ? '1 estimated price updated.'
             : "{$result['updated']} estimated prices updated.";
+        if ($result['locked'] > 0) {
+            $message .= ' '.$result['locked'].' approved item(s) were left unchanged.';
+        }
         if ($result['unmatched'] !== []) {
             $message .= ' '.count($result['unmatched']).' row(s) did not match a BOQ item.';
         }

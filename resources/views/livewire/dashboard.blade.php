@@ -67,9 +67,20 @@
                                 </a>
                                 <p class="mt-1 text-xs text-slate-500">{{ $entry['reason'] }}</p>
                             </div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
                                 <x-ui.badge :color="$severity['color']">{{ $severity['label'] }}</x-ui.badge>
                                 <span class="text-lg font-semibold tabular-nums text-slate-900">{{ \App\Support\Format::number($entry['count'], 0) }}</span>
+                                <div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape="open = false">
+                                    <button type="button" class="boq-btn-ghost" @click="open = !open" :aria-expanded="open" aria-haspopup="true" title="{{ __('Hide this for now') }}">
+                                        <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+                                        <span class="sr-only">{{ __('Hide this for now') }}</span>
+                                    </button>
+                                    <div x-show="open" x-cloak class="absolute right-0 z-20 mt-1 w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-lg" role="menu">
+                                        <button type="button" role="menuitem" class="block w-full px-4 py-2 text-left text-sm hover:bg-slate-50" wire:click="deferEntry('{{ $entry['key'] }}', 1)" @click="open = false">{{ __('Remind me tomorrow') }}</button>
+                                        <button type="button" role="menuitem" class="block w-full px-4 py-2 text-left text-sm hover:bg-slate-50" wire:click="deferEntry('{{ $entry['key'] }}', 7)" @click="open = false">{{ __('Remind me next week') }}</button>
+                                        <button type="button" role="menuitem" class="block w-full px-4 py-2 text-left text-sm hover:bg-slate-50" wire:click="startDismiss('{{ $entry['key'] }}')" @click="open = false">{{ __('Dismiss with a reason') }}</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
@@ -105,7 +116,49 @@
                 @endforeach
             </ul>
         @endif
+
+        @if($snoozed->isNotEmpty())
+            <div class="border-t border-slate-100 px-5 py-3">
+                <button type="button" class="boq-link-button" wire:click="$toggle('showSnoozed')" aria-expanded="{{ $showSnoozed ? 'true' : 'false' }}">
+                    <i class="fas {{ $showSnoozed ? 'fa-chevron-up' : 'fa-chevron-down' }} text-[10px]" aria-hidden="true"></i>
+                    {{ trans_choice(':count hidden item|:count hidden items', $snoozed->count(), ['count' => $snoozed->count()]) }}
+                </button>
+                @if($showSnoozed)
+                    <ul class="mt-2 grid gap-2">
+                        @foreach($snoozed as $entry)
+                            <li class="flex flex-wrap items-center justify-between gap-2 text-sm" wire:key="snoozed-{{ $entry['key'] }}">
+                                <span class="min-w-0">
+                                    <span class="font-medium text-slate-700">{{ $entry['title'] }}</span>
+                                    <span class="text-xs text-slate-500">
+                                        ({{ \App\Support\Format::number($entry['count'], 0) }})
+                                        @if($entry['snooze']->action === \App\Models\TodayQueueSnooze::DEFER)
+                                            · {{ __('Hidden until :date', ['date' => \App\Support\Format::date($entry['snooze']->until)]) }}
+                                        @else
+                                            · {{ __('Dismissed: :reason', ['reason' => $entry['snooze']->reason]) }}
+                                        @endif
+                                    </span>
+                                </span>
+                                <button type="button" class="boq-btn-ghost" wire:click="restoreEntry('{{ $entry['key'] }}')">{{ __('Show again') }}</button>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </div>
+        @endif
     </x-ui.card>
+
+    @if($dismissingKey)
+        <x-ui.modal wire:key="today-dismiss" id="today-dismiss" :title="__('Dismiss from Today')" icon="fa-eye-slash" size="sm" close="cancelDismiss" submit="confirmDismiss">
+            <p class="mb-3 text-sm text-slate-600">{{ __('It stays hidden until new items of this kind appear. Only your own dashboard changes.') }}</p>
+            <x-ui.field :label="__('Reason')" for="today-dismiss-reason" error="dismissReason" required>
+                <textarea id="today-dismiss-reason" wire:model="dismissReason" rows="3" maxlength="500" required class="boq-field boq-textarea @error('dismissReason') has-error @enderror" placeholder="{{ __('e.g. Waiting for the client to confirm dates') }}"></textarea>
+            </x-ui.field>
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="cancelDismiss">{{ __('Cancel') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-eye-slash" loading="confirmDismiss">{{ __('Dismiss') }}</x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
 
     <div class="boq-stats-grid">
         <x-stat-card

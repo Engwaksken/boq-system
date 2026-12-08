@@ -90,6 +90,69 @@ class BoqItemReview
         });
     }
 
+    /**
+     * Before/after rates for a percentage adjustment, without saving. The base is
+     * the reviewed rate, else the suggested rate, else the estimate; approved items
+     * and items with no rate are listed as skipped.
+     *
+     * @param  list<int>  $itemIds
+     * @return array{changes: list<array{id: int, item_code: ?string, description: string, old: float, new: float}>, skipped: int}
+     */
+    public function previewAdjustment(Boq $boq, array $itemIds, float $percent): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $itemIds)));
+        $items = $boq->items()->whereIn('id', $ids)->orderBy('id')->get();
+        $changes = [];
+
+        foreach ($items as $item) {
+            $base = $this->adjustmentBase($item);
+            if ($item->status === 'approved' || $base === null) {
+                continue;
+            }
+            $changes[] = [
+                'id' => $item->id,
+                'item_code' => $item->item_code,
+                'description' => (string) $item->description,
+                'old' => $base,
+                'new' => $this->adjusted($base, $percent),
+            ];
+        }
+
+        return ['changes' => $changes, 'skipped' => count($ids) - count($changes)];
+    }
+
+    /**
+     * Apply a percentage adjustment: each item's adjusted rate becomes its reviewed
+     * rate (it still needs approval). Approved items are never changed.
+     *
+     * @param  list<int>  $itemIds
+     * @return array{done: int, skipped: int}
+     */
+    public function adjust(Boq $boq, array $itemIds, float $percent, int $userId): array
+    {
+        return $this->each($boq, $itemIds, function (BoqItem $item) use ($percent, $userId): bool {
+            $base = $this->adjustmentBase($item);
+            if ($item->status === 'approved' || $base === null) {
+                return false;
+            }
+            $this->review($item, $this->adjusted($base, $percent), $userId);
+
+            return true;
+        });
+    }
+
+    private function adjustmentBase(BoqItem $item): ?float
+    {
+        $rate = $item->reviewed_rate ?? $item->ai_suggested_rate ?? $item->original_rate;
+
+        return $rate !== null && (float) $rate > 0 ? (float) $rate : null;
+    }
+
+    private function adjusted(float $base, float $percent): float
+    {
+        return round($base * (1 + $percent / 100), 2);
+    }
+
     private function review(BoqItem $item, float $rate, int $userId): void
     {
         $item->update([

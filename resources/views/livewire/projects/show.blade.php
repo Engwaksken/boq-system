@@ -92,6 +92,8 @@
                     </x-ui.empty-state>
                 @endforelse
             </x-ui.card>
+
+            <livewire:projects.follow-ups :project="$project" :key="'follow-ups-'.$project->id" />
         </div>
 
         <div class="flex min-w-0 flex-col gap-5">

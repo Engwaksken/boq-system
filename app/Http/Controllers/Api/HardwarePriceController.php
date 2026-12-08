@@ -189,10 +189,11 @@ class HardwarePriceController extends Controller
                     'lowest' => min($prices),
                     'highest' => max($prices),
                     'average' => round(array_sum($prices) / count($prices), 2),
-                    'change' => round($last - $first, 2),
+                    // Null when there is no earlier price (or it was zero): "no baseline", not 0%.
+                    'change' => count($prices) > 1 ? round($last - $first, 2) : null,
                     'change_percent' => count($prices) > 1 && $first > 0
                         ? round((($last - $first) / $first) * 100, 2)
-                        : 0,
+                        : null,
                     'trend' => $this->calculateTrend($prices),
                 ],
                 'rating' => $this->calculateRating($item, $prices),
@@ -290,10 +291,10 @@ class HardwarePriceController extends Controller
                     'lowest' => min($prices),
                     'highest' => max($prices),
                     'average' => round(array_sum($prices) / count($prices), 2),
-                    'change' => count($prices) > 1 ? round($prices[count($prices) - 1] - $prices[0], 2) : 0,
+                    'change' => count($prices) > 1 ? round($prices[count($prices) - 1] - $prices[0], 2) : null,
                     'change_percent' => count($prices) > 1 && $prices[0] > 0
                         ? round((($prices[count($prices) - 1] - $prices[0]) / $prices[0]) * 100, 2)
-                        : 0,
+                        : null,
                     'trend' => $this->calculateTrend($prices),
                 ],
             ];
@@ -335,6 +336,13 @@ class HardwarePriceController extends Controller
         $boqItem = BoqItem::with('boq.project')->findOrFail($boqItemId);
 
         abort_unless($user->can('update', $boqItem->boq), 403);
+
+        if ($boqItem->status === 'approved') {
+            return response()->json([
+                'success' => false,
+                'message' => 'This item is approved, so its rate cannot be changed.',
+            ], 422);
+        }
 
         $hardwarePrice = HardwarePrice::findOrFail($request->hardware_price_id);
         // Another organisation's private price list must not be readable through a BOQ item.

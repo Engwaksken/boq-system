@@ -37,10 +37,23 @@ class Show extends Component
     /** File of estimated rates (one per item). */
     public $estimatesFile = null;
 
+    /** Estimates read from the file, waiting for confirmation (item id => rate). */
+    #[\Livewire\Attributes\Locked]
+    public ?array $estimatePlan = null;
+
+    /** Rows in the file that matched no BOQ item, shown in the preview. */
+    #[\Livewire\Attributes\Locked]
+    public array $estimateUnmatched = [];
+
     /** Location confirmed in the Generate BOQ popup (saved to the project). */
     public string $projectLocation = '';
 
     public bool $showGenerateModal = false;
+
+    /** Bulk rate adjustment: percentage applied to the selected items after a preview. */
+    public bool $showBulkAdjust = false;
+
+    public string $adjustPercent = '';
 
     /** Bulk rejection of the selected items asks for one reason. */
     public bool $showBulkReject = false;
@@ -945,6 +958,29 @@ class Show extends Component
             .($result['skipped'] ? ' '.__(':count skipped (already approved or without a price).', ['count' => $result['skipped']]) : ''));
     }
 
+    public function openBulkAdjust(): void
+    {
+        $this->authorisedBoq('boq.edit');
+        $this->adjustPercent = '';
+        $this->resetValidation();
+        $this->showBulkAdjust = $this->selected !== [];
+    }
+
+    /** Selected items: set the reviewed rate to the current rate adjusted by a percentage. */
+    public function bulkAdjust(\App\Services\BoqItemReview $review): void
+    {
+        $boq = $this->authorisedBoq('boq.edit');
+        $percent = (float) $this->validate([
+            'adjustPercent' => ['required', 'numeric', 'between:-90,500', 'not_in:0'],
+        ], [], ['adjustPercent' => __('percentage')])['adjustPercent'];
+
+        $result = $review->adjust($boq, array_map('intval', $this->selected), $percent, (int) auth()->id());
+
+        $this->showBulkAdjust = false;
+        $this->finishBulk(__(':done rate(s) adjusted and marked reviewed.', ['done' => $result['done']])
+            .($result['skipped'] ? ' '.__(':count skipped (approved or without a rate).', ['count' => $result['skipped']]) : ''));
+    }
+
     public function openBulkReject(): void
     {
         $this->authorisedBoq('boq.edit');
@@ -1405,20 +1441,45 @@ class Show extends Component
         $this->validate(['estimatesFile' => \App\Services\BoqUploadNormalizer::rules()], [], ['estimatesFile' => __('estimated prices file')]);
 
         try {
-            $result = $importer->import($this->boq, $this->estimatesFile);
+            $plan = $importer->read($this->boq, $this->estimatesFile);
         } catch (ValidationException $e) {
             $this->addError('estimatesFile', collect($e->errors())->flatten()->first());
 
             return;
         }
 
+        // Nothing is saved yet: the preview lists what will change.
         $this->reset('estimatesFile');
+        $this->estimatePlan = $plan['rates'];
+        $this->estimateUnmatched = $plan['unmatched'];
+    }
+
+    public function confirmEstimates(\App\Services\BoqEstimateImporter $importer): void
+    {
+        abort_unless(auth()->user()?->can('update', $this->boq), 403);
+        if ($this->estimatePlan === null) {
+            return;
+        }
+
+        $result = $importer->apply($this->boq, $this->estimatePlan);
+        $unmatched = count($this->estimateUnmatched);
+        $this->cancelEstimates();
+
         $message = trans_choice(':count estimated price updated.|:count estimated prices updated.', $result['updated'], ['count' => $result['updated']]);
-        if ($result['unmatched'] !== []) {
-            $message .= ' '.__(':count row(s) did not match a BOQ item.', ['count' => count($result['unmatched'])]);
+        if ($result['locked'] > 0) {
+            $message .= ' '.trans_choice(':count approved item was left unchanged.|:count approved items were left unchanged.', $result['locked'], ['count' => $result['locked']]);
+        }
+        if ($unmatched > 0) {
+            $message .= ' '.__(':count row(s) did not match a BOQ item.', ['count' => $unmatched]);
         }
         session()->flash('status', $message);
         $this->boq->refresh();
+    }
+
+    public function cancelEstimates(): void
+    {
+        $this->estimatePlan = null;
+        $this->estimateUnmatched = [];
     }
 
     public function render()
@@ -1614,6 +1675,14 @@ class Show extends Component
 
                 'itemStats' =>
                     $itemStats,
+
+                'adjustPreview' => $this->showBulkAdjust && is_numeric($this->adjustPercent) && abs((float) $this->adjustPercent) <= 500
+                    ? app(\App\Services\BoqItemReview::class)->previewAdjustment($this->boq, array_map('intval', $this->selected), (float) $this->adjustPercent)
+                    : null,
+
+                'estimatePreview' => $this->estimatePlan !== null
+                    ? app(\App\Services\BoqEstimateImporter::class)->preview($this->boq, $this->estimatePlan)
+                    : null,
 
                 'totals' =>
                     app(\App\Services\BoqTotals::class)->forBoq($this->boq),

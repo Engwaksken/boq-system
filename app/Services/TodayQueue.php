@@ -32,10 +32,26 @@ class TodayQueue
     /** Records named on each entry; the link opens the full list. */
     private const EXAMPLES = 3;
 
+    /** Every entry key, for validating dismiss/defer requests. */
+    public const KEYS = ['overdue', 'due-soon', 'draft-no-boq', 'no-date', 'pending', 'unmatched', 'unpriced', 'price-changes', 'follow-ups'];
+
     /**
-     * @return Collection<int, array{key: string, severity: string, icon: string, count: int, title: string, reason: string, url: string, records: list<array{label: string, sublabel: ?string, url: string, owner: ?string, due: ?\Carbon\CarbonInterface, count: ?int}>}>
+     * Entries the user has not dismissed or deferred.
      */
     public function for(User $user): Collection
+    {
+        return $this->entries($user)->whereNull('snooze')->values();
+    }
+
+    /**
+     * Every entry with work in it, each with 'snooze' set to the user's dismissal or
+     * deferral that currently hides it (or null). A dismissal stops hiding once the
+     * count grows past the dismissed count; a deferral once its date passes. Stale
+     * snoozes are removed so the next dismissal starts fresh.
+     *
+     * @return Collection<int, array{key: string, severity: string, icon: string, count: int, title: string, reason: string, url: string, records: list<array{label: string, sublabel: ?string, url: string, owner: ?string, due: ?\Carbon\CarbonInterface, count: ?int}>}>
+     */
+    public function entries(User $user): Collection
     {
         $entries = collect();
         $windowDays = (int) config('boqs.deadline_warning_days', 7);
@@ -47,6 +63,7 @@ class TodayQueue
             $entries->push($this->dueSoonProjects($user, $windowDays));
             $entries->push($this->draftsWithoutBoqs($user));
             $entries->push($this->projectsWithoutDates($user));
+            $entries->push($this->followUps($user));
         }
 
         if ($canBoqs) {
@@ -62,8 +79,19 @@ class TodayQueue
             $entries->push($this->priceChanges($user));
         }
 
+        $snoozes = $user->todayQueueSnoozes()->get()->keyBy('entry_key');
+
         return $entries
             ->filter(fn (?array $entry) => $entry !== null && $entry['count'] > 0)
+            ->map(function (array $entry) use ($snoozes) {
+                $snooze = $snoozes->get($entry['key']);
+                if ($snooze && ! $snooze->hides($entry['count'])) {
+                    $snooze->delete();
+                    $snooze = null;
+                }
+
+                return $entry + ['snooze' => $snooze];
+            })
             ->sortBy([
                 fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']],
                 fn ($a, $b) => $b['count'] <=> $a['count'],
@@ -133,6 +161,43 @@ class TodayQueue
         return $this->projectEntry('no-date', self::INFO, 'fa-calendar-xmark',
             __('Projects without a completion date'), __('Deadlines cannot be tracked until a date is set.'),
             $query->latest(), route('projects.index', ['filter' => 'no-date']));
+    }
+
+    /** Open follow-ups assigned to the user on projects they can still access. */
+    private function followUps(User $user): array
+    {
+        $query = \App\Models\FollowUp::query()->open()
+            ->where('assigned_to', $user->id)
+            ->whereIn('project_id', Project::accessibleTo($user)->select('projects.id'));
+
+        $count = (clone $query)->count();
+        $overdue = $count === 0 ? 0 : (clone $query)->whereDate('due_date', '<', now()->toDateString())->count();
+
+        $items = $count === 0 ? collect() : $query->with(['project:id,name', 'creator:id,name'])
+            ->orderByRaw('due_date IS NULL')->orderBy('due_date')->orderBy('id')
+            ->limit(self::EXAMPLES)->get();
+
+        $records = $items->map(fn (\App\Models\FollowUp $followUp) => [
+            'label' => $followUp->title,
+            'sublabel' => $followUp->project?->name,
+            'url' => route('projects.show', $followUp->project_id).'#follow-ups',
+            'owner' => $followUp->creator?->name,
+            'due' => $followUp->due_date,
+            'count' => null,
+        ])->all();
+
+        return [
+            'key' => 'follow-ups',
+            'severity' => $overdue > 0 ? self::BLOCKING : self::WARNING,
+            'icon' => 'fa-list-check',
+            'count' => $count,
+            'title' => __('Your follow-ups'),
+            'reason' => $overdue > 0
+                ? trans_choice(':count follow-up is past its due date.|:count follow-ups are past their due date.', $overdue, ['count' => $overdue])
+                : __('Open tasks assigned to you.'),
+            'url' => $records[0]['url'] ?? route('projects.index'),
+            'records' => $records,
+        ];
     }
 
     private function projectEntry(string $key, string $severity, string $icon, string $title, string $reason, Builder $query, string $url): array
