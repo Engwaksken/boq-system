@@ -2174,5 +2174,10 @@
     ":count approved item was left unchanged.|:count approved items were left unchanged.": ":count approved item was left unchanged.|:count approved items were left unchanged.",
     "Your follow-ups": "Your follow-ups",
     ":count follow-up is past its due date.|:count follow-ups are past their due date.": ":count follow-up is past its due date.|:count follow-ups are past their due date.",
-    "Open tasks assigned to you.": "Open tasks assigned to you."
+    "Open tasks assigned to you.": "Open tasks assigned to you.",
+    "Hide details": "Hide details",
+    "Show details": "Show details",
+    "Open": "Open",
+    "The five most recently created projects.": "The five most recently created projects.",
+    ":count BOQ|:count BOQs": ":count BOQ|:count BOQs"
 }
