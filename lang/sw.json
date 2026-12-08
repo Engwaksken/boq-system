@@ -421,5 +421,12 @@
     ":count approved item was left unchanged.|:count approved items were left unchanged.": "Kipengee :count kilichoidhinishwa hakijabadilishwa.|Vipengee :count vilivyoidhinishwa havijabadilishwa.",
     "Your follow-ups": "Ufuatiliaji wako",
     ":count follow-up is past its due date.|:count follow-ups are past their due date.": "Ufuatiliaji :count umepita tarehe yake ya mwisho.|Ufuatiliaji :count umepita tarehe zake za mwisho.",
-    "Open tasks assigned to you.": "Kazi zilizo wazi ulizopewa."
+    "Open tasks assigned to you.": "Kazi zilizo wazi ulizopewa.",
+    "Hide details": "Ficha maelezo",
+    "Show details": "Onyesha maelezo",
+    "Open": "Fungua",
+    "The five most recently created projects.": "Miradi mitano iliyoundwa hivi karibuni.",
+    ":count BOQ|:count BOQs": "BOQ :count|BOQ :count",
+    "Expand all": "Panua zote",
+    "Collapse all": "Kunja zote"
 }

@@ -4,6 +4,7 @@
     "collapse-cards" (detail: true = expand all, false = collapse all).
 
     <x-ui.collapse-card key="ratings-top-hardware" title="Top 10" icon="fa-store" subtitle="This month" :open="true" :padded="false">
+        <x-slot:actions>...buttons beside the title (optional)...</x-slot:actions>
         ...body...
     </x-ui.collapse-card>
 --}}
@@ -58,6 +59,12 @@
             <i class="fas fa-chevron-down shrink-0 text-slate-400 transition-transform duration-200" :class="open ? 'rotate-180' : ''" aria-hidden="true"></i>
             <span class="sr-only" x-text="open ? @js(__('Collapse')) : @js(__('Expand'))"></span>
         </button>
+
+        @isset($actions)
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
+                {{ $actions }}
+            </div>
+        @endisset
     </div>
 
     <div id="{{ $bodyId }}" x-show="open" x-collapse @if(! $open) x-cloak @endif>

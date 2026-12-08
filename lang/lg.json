@@ -402,5 +402,12 @@
     ":count approved item was left unchanged.|:count approved items were left unchanged.": "Ekintu :count ekikkiriziddwa tekikyusiddwa.|Ebintu :count ebikkiriziddwa tebikyusiddwa.",
     "Your follow-ups": "Ebigobererwa byo",
     ":count follow-up is past its due date.|:count follow-ups are past their due date.": "Ekigobererwa :count kiyise ennaku zaakyo.|Ebigobererwa :count biyise ennaku zaabyo.",
-    "Open tasks assigned to you.": "Emirimu egitannakolebwako egikuweereddwa."
+    "Open tasks assigned to you.": "Emirimu egitannakolebwako egikuweereddwa.",
+    "Hide details": "Kweka ebisingawo",
+    "Show details": "Laga ebisingawo",
+    "Open": "Ggulawo",
+    "The five most recently created projects.": "Pulojekiti ttaano ezisembyeyo okutondebwa.",
+    ":count BOQ|:count BOQs": "BOQ :count|BOQ :count",
+    "Expand all": "Gaziya byonna",
+    "Collapse all": "Funza byonna"
 }
