@@ -199,6 +199,12 @@ class User extends Authenticatable implements MustVerifyEmail, WebAuthnAuthentic
         return $this->belongsTo(Organisation::class);
     }
 
+    /** Today queue entries this user has dismissed or deferred. */
+    public function todayQueueSnoozes(): HasMany
+    {
+        return $this->hasMany(TodayQueueSnooze::class);
+    }
+
     /**
      * Roles assigned to this user.
      */

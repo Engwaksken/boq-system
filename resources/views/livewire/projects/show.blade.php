@@ -48,6 +48,14 @@
 
     <x-ui.flash />
 
+    @if($project->status === 'draft')
+        <x-ui.alert type="info" :title="__('Project setup')">
+            {{ $project->boqs->isEmpty() ? __('Add a BOQ to begin pricing and review.') : __('Review the project BOQs and move the project forward when ready.') }}
+        </x-ui.alert>
+    @elseif($project->status === 'active' && $project->expected_completion_date && $project->expected_completion_date->isPast())
+        <x-ui.alert type="warning" :title="__('Expected completion date has passed')">{{ __('Review project progress and update the completion date if needed.') }}</x-ui.alert>
+    @endif
+
     <div class="grid gap-5 xl:grid-cols-3">
         <div class="flex min-w-0 flex-col gap-5 xl:col-span-2">
             <x-boq-totals :totals="$totals" :currency="$project->currency" :title="__('Project totals')" />
@@ -84,6 +92,8 @@
                     </x-ui.empty-state>
                 @endforelse
             </x-ui.card>
+
+            <livewire:projects.follow-ups :project="$project" :key="'follow-ups-'.$project->id" />
         </div>
 
         <div class="flex min-w-0 flex-col gap-5">

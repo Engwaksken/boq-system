@@ -15,7 +15,7 @@
         {{ __('Due today') }}
     </span>
 @else
-    <span @class(['inline-flex items-center gap-1 text-xs font-semibold', $remaining <= 14 ? 'text-amber-600' : 'text-slate-600'])>
+    <span @class(['inline-flex items-center gap-1 text-xs font-semibold', $remaining <= (int) config('boqs.deadline_warning_days', 7) ?'text-amber-600' : 'text-slate-600'])>
         <i class="fas fa-clock" aria-hidden="true"></i>
         {{ trans_choice(':count day left|:count days left', $remaining, ['count' => $remaining]) }}
     </span>

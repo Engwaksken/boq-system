@@ -271,7 +271,7 @@
                     {{ __('Price review') }}
                     <span class="boq-badge">{{ trans_choice(':count item|:count items', $itemStats['total'], ['count' => \App\Support\Format::number($itemStats['total'], 0)]) }}</span>
                 </h2>
-                <p class="boq-card-subtitle">{{ __('Suggested rates require review before approval.') }}</p>
+                <p class="boq-card-subtitle">{{ __('Suggested rates require review before approval.') }} {{ trans_choice(':count item is unmatched|:count items are unmatched', $itemStats['unmatched'], ['count' => \App\Support\Format::number($itemStats['unmatched'], 0)]) }} · {{ trans_choice(':count item has no suggested price|:count items have no suggested price', $itemStats['unpriced'], ['count' => \App\Support\Format::number($itemStats['unpriced'], 0)]) }}</p>
             </div>
         </div>
 
@@ -346,6 +346,9 @@
                             <i class="fas fa-circle-check text-emerald-600" aria-hidden="true"></i> {{ __('Approve') }}
                         </button>
                     @endif
+                    <button type="button" wire:click="openBulkAdjust" class="boq-btn-secondary" title="{{ __('Raise or lower the selected rates by a percentage') }}">
+                        <i class="fas fa-percent" aria-hidden="true"></i> {{ __('Adjust rates') }}
+                    </button>
                     <button type="button" wire:click="openBulkReject" class="boq-btn-danger">
                         <i class="fas fa-circle-xmark" aria-hidden="true"></i> {{ __('Reject') }}
                     </button>
@@ -658,6 +661,113 @@
             <x-slot:footer>
                 <x-ui.button variant="secondary" wire:click="closePdfPreview">{{ __('Close') }}</x-ui.button>
                 <x-ui.button icon="fa-download" :href="$pdfUrl">{{ __('Download PDF') }}</x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
+
+    @if($estimatePreview !== null)
+        <x-ui.modal wire:key="estimates-preview" id="estimates-preview" :title="__('Review estimated prices')" :subtitle="__('Nothing has been saved yet.')" icon="fa-file-import" size="lg" close="cancelEstimates" submit="confirmEstimates">
+            <div class="mb-4 grid gap-2 text-sm sm:grid-cols-4">
+                <div><span class="block text-lg font-semibold text-slate-900">{{ \App\Support\Format::number(count($estimatePreview['changes']), 0) }}</span>{{ __('will change') }}</div>
+                <div><span class="block text-lg font-semibold text-slate-900">{{ \App\Support\Format::number($estimatePreview['unchanged'], 0) }}</span>{{ __('already up to date') }}</div>
+                <div><span class="block text-lg font-semibold text-slate-900">{{ \App\Support\Format::number($estimatePreview['locked'], 0) }}</span>{{ __('approved, kept as is') }}</div>
+                <div><span class="block text-lg font-semibold text-slate-900">{{ \App\Support\Format::number(count($estimateUnmatched), 0) }}</span>{{ __('rows not matched') }}</div>
+            </div>
+
+            @if($estimatePreview['changes'] !== [])
+                <div class="max-h-80 overflow-auto rounded-lg border border-slate-200">
+                    <x-ui.table compact>
+                        <thead>
+                            <tr>
+                                <th>{{ __('Item') }}</th>
+                                <th class="text-right">{{ __('Current estimate') }}</th>
+                                <th class="text-right">{{ __('New estimate') }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach(array_slice($estimatePreview['changes'], 0, 200) as $change)
+                                <tr wire:key="estimate-change-{{ $change['id'] }}">
+                                    <td>
+                                        @if($change['item_code'])<span class="boq-table-subtitle">{{ $change['item_code'] }}</span>@endif
+                                        {{ \Illuminate\Support\Str::limit($change['description'], 90) }}
+                                    </td>
+                                    <td class="is-numeric text-slate-500">
+                                        @if($change['old'] !== null)<x-money :amount="$change['old']" :currency="$boq->currency" />@else<span class="boq-table-empty">{{ __('None') }}</span>@endif
+                                    </td>
+                                    <td class="is-numeric font-semibold text-slate-900"><x-money :amount="$change['new']" :currency="$boq->currency" /></td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </x-ui.table>
+                </div>
+                @if(count($estimatePreview['changes']) > 200)
+                    <p class="mt-2 text-xs text-slate-500">{{ __('Showing the first 200 changes. All of them are saved when you apply.') }}</p>
+                @endif
+            @endif
+
+            @if($estimateUnmatched !== [])
+                <details class="mt-3 text-sm">
+                    <summary class="cursor-pointer text-slate-600">{{ __('Rows that did not match a BOQ item') }}</summary>
+                    <ul class="mt-2 list-disc ps-5 text-xs text-slate-500">
+                        @foreach($estimateUnmatched as $label)
+                            <li>{{ $label }}</li>
+                        @endforeach
+                    </ul>
+                </details>
+            @endif
+
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="cancelEstimates">{{ __('Cancel') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-check" loading="confirmEstimates" :disabled="$estimatePreview['changes'] === []">
+                    {{ trans_choice('Apply :count change|Apply :count changes', count($estimatePreview['changes']), ['count' => count($estimatePreview['changes'])]) }}
+                </x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
+
+    @if($showBulkAdjust)
+        <x-ui.modal wire:key="bulk-adjust" id="bulk-adjust" :title="__('Adjust selected rates')" :subtitle="__('Check the new rates before applying. Approved items are not changed.')" icon="fa-percent" size="lg" close="$set('showBulkAdjust', false)" submit="bulkAdjust">
+            <x-ui.field :label="__('Change by (%)')" for="bulk-adjust-percent" error="adjustPercent" :hint="__('e.g. 5 raises rates by 5%, -10 lowers them by 10%. The result becomes the reviewed rate and still needs approval.')" required>
+                <input id="bulk-adjust-percent" type="number" step="0.01" min="-90" max="500" wire:model.live.debounce.400ms="adjustPercent" required autofocus class="boq-field w-40 @error('adjustPercent') has-error @enderror">
+            </x-ui.field>
+
+            @if($adjustPreview !== null)
+                <p class="mt-4 text-sm text-slate-600">
+                    {{ trans_choice(':count item will change|:count items will change', count($adjustPreview['changes']), ['count' => count($adjustPreview['changes'])]) }}
+                    @if($adjustPreview['skipped'] > 0)
+                        · {{ trans_choice(':count skipped (approved or without a rate)|:count skipped (approved or without a rate)', $adjustPreview['skipped'], ['count' => $adjustPreview['skipped']]) }}
+                    @endif
+                </p>
+                @if($adjustPreview['changes'] !== [])
+                    <div class="mt-2 max-h-80 overflow-auto rounded-lg border border-slate-200">
+                        <x-ui.table compact>
+                            <thead>
+                                <tr>
+                                    <th>{{ __('Item') }}</th>
+                                    <th class="text-right">{{ __('Current rate') }}</th>
+                                    <th class="text-right">{{ __('New rate') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach($adjustPreview['changes'] as $change)
+                                    <tr wire:key="adjust-{{ $change['id'] }}">
+                                        <td>
+                                            @if($change['item_code'])<span class="boq-table-subtitle">{{ $change['item_code'] }}</span>@endif
+                                            {{ \Illuminate\Support\Str::limit($change['description'], 90) }}
+                                        </td>
+                                        <td class="is-numeric text-slate-500"><x-money :amount="$change['old']" :currency="$boq->currency" /></td>
+                                        <td class="is-numeric font-semibold text-slate-900"><x-money :amount="$change['new']" :currency="$boq->currency" /></td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </x-ui.table>
+                    </div>
+                @endif
+            @endif
+
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="$set('showBulkAdjust', false)">{{ __('Cancel') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-check" loading="bulkAdjust" :disabled="$adjustPreview === null || $adjustPreview['changes'] === []">{{ __('Apply adjustment') }}</x-ui.button>
             </x-slot:footer>
         </x-ui.modal>
     @endif

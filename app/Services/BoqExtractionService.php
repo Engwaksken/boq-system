@@ -17,6 +17,13 @@ class BoqExtractionService
      */
     public function extract(Boq $boq): array
     {
+        // Re-extracting replaces every item; approved rates must never be discarded that way.
+        if ($boq->items()->where('status', 'approved')->exists()) {
+            throw ValidationException::withMessages([
+                'boq' => 'This BOQ has approved items, so it cannot be re-imported. Upload the updated file as a new BOQ instead.',
+            ]);
+        }
+
         return match ($boq->source_type) {
             'excel' => [
                 'count' => $this->spreadsheetImporter->import($boq),

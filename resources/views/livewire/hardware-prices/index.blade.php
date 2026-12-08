@@ -1,5 +1,5 @@
 @php
-    $hasFilters = $search !== '' || $priceType !== '' || filled($category) || filled($supplier) || filled($location) || filled($region) || filled($brand) || $updated !== '' || $sort !== 'latest' || $source !== '';
+    $hasFilters = $search !== '' || $priceType !== '' || filled($category) || filled($supplier) || filled($location) || filled($region) || filled($brand) || $updated !== '' || $sort !== 'latest' || $source !== '' || $bookmarked;
 @endphp
 
 <div class="boq-page-stack">
@@ -155,6 +155,11 @@
                             @endforeach
                         </div>
                     @endif
+
+                    <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                        <input type="checkbox" wire:model.live="bookmarked" class="boq-checkbox">
+                        <i class="fas fa-bookmark text-amber-500" aria-hidden="true"></i> {{ __('Bookmarked only') }}
+                    </label>
 
                     @if($hasFilters)
                         <button type="button" wire:click="clearFilters" class="boq-btn-ghost boq-btn-sm">

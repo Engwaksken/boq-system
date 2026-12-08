@@ -25,7 +25,7 @@ class BoqPricingJobService
             ]);
         }
 
-        $totalItems = $boq->items()->unpriced()->count();
+        $totalItems = $boq->items()->unpriced()->notApproved()->count();
         if ($totalItems === 0) {
             throw ValidationException::withMessages([
                 'boq' => 'No unpriced items found in this BOQ.',
@@ -66,6 +66,7 @@ class BoqPricingJobService
         $items = BoqItem::query()
             ->where('boq_id', $job->boq_id)
             ->unpriced()
+            ->notApproved()
             ->orderBy('id')
             ->take($job->batch_size)
             ->get();

@@ -16,6 +16,10 @@ use Throwable;
  * Rows are matched to items by the "ID" column from the template, then by
  * item code, then by description. The rate becomes the item's estimate
  * (original_rate) and its amount is recalculated.
+ *
+ * Reading and applying are separate so the web page can preview the changes
+ * first. Approved items are never changed: their approved rate and amount stay
+ * as approved until an authorised revision.
  */
 class BoqEstimateImporter
 {
@@ -53,11 +57,61 @@ class BoqEstimateImporter
     }
 
     /**
-     * @return array{updated: int, unchanged: int, unmatched: array<int, string>, rows: int}
+     * Read and apply in one step (the API).
+     *
+     * @return array{updated: int, unchanged: int, locked: int, unmatched: array<int, string>, rows: int}
      *
      * @throws ValidationException
      */
     public function import(Boq $boq, UploadedFile $file): array
+    {
+        $plan = $this->read($boq, $file);
+
+        return $this->apply($boq, $plan['rates']) + ['unmatched' => $plan['unmatched'], 'rows' => $plan['rows']];
+    }
+
+    /**
+     * What applying the plan would do, item by item, without saving anything.
+     *
+     * @param  array<int, float>  $rates  item id => estimated rate
+     * @return array{changes: list<array{id: int, item_code: ?string, description: string, old: ?float, new: float}>, unchanged: int, locked: int}
+     */
+    public function preview(Boq $boq, array $rates): array
+    {
+        $changes = [];
+        $unchanged = 0;
+        $locked = 0;
+
+        $boq->items()->whereKey(array_keys($rates))->orderBy('id')
+            ->get(['id', 'item_code', 'description', 'original_rate', 'status'])
+            ->each(function (BoqItem $item) use ($rates, &$changes, &$unchanged, &$locked): void {
+                $rate = (float) $rates[$item->id];
+                if ($item->status === 'approved') {
+                    $locked++;
+                } elseif ($this->sameRate($item->original_rate, $rate)) {
+                    $unchanged++;
+                } else {
+                    $changes[] = [
+                        'id' => $item->id,
+                        'item_code' => $item->item_code,
+                        'description' => (string) $item->description,
+                        'old' => $item->original_rate !== null ? (float) $item->original_rate : null,
+                        'new' => $rate,
+                    ];
+                }
+            });
+
+        return compact('changes', 'unchanged', 'locked');
+    }
+
+    /**
+     * Read the estimates file into a plan (item id => rate) without saving anything.
+     *
+     * @return array{rates: array<int, float>, unmatched: array<int, string>, rows: int}
+     *
+     * @throws ValidationException
+     */
+    public function read(Boq $boq, UploadedFile $file): array
     {
         $stored = $this->normalizer->store($file, "boq-estimates/{$boq->id}");
 
@@ -67,6 +121,9 @@ class BoqEstimateImporter
         }
 
         $items = $boq->items()->get(['id', 'item_code', 'description', 'quantity', 'original_rate']);
+        if ($items->isEmpty()) {
+            Storage::delete($stored['path']);
+        }
         if ($items->isEmpty()) {
             throw ValidationException::withMessages(['file' => 'This BOQ has no items yet. Import the BOQ items first.']);
         }
@@ -144,18 +201,43 @@ class BoqEstimateImporter
             throw ValidationException::withMessages(['file' => 'No estimated rates were found. Use the template, or add a column named "Estimated Rate" (or "Rate") with a Description or Item column.']);
         }
 
+        return ['rates' => $rates, 'unmatched' => $unmatched, 'rows' => $rows];
+    }
+
+    /**
+     * Save a plan: each changed, unapproved item gets the new estimate. Saved
+     * through the model so every change is recorded in the item's price history.
+     *
+     * @param  array<int, float>  $rates  item id => estimated rate
+     * @return array{updated: int, unchanged: int, locked: int}
+     */
+    public function apply(Boq $boq, array $rates): array
+    {
         $updated = 0;
-        DB::transaction(function () use ($boq, $rates, $byId, &$updated): void {
-            foreach ($rates as $id => $rate) {
-                $item = $byId[$id];
-                if ($item->original_rate !== null && abs((float) $item->original_rate - $rate) < 0.005) {
+        $unchanged = 0;
+        $locked = 0;
+
+        DB::transaction(function () use ($boq, $rates, &$updated, &$unchanged, &$locked): void {
+            $items = $boq->items()->whereKey(array_keys($rates))->lockForUpdate()->get();
+
+            foreach ($items as $item) {
+                $rate = (float) $rates[$item->id];
+                if ($item->status === 'approved') {
+                    $locked++;
+
                     continue;
                 }
-                BoqItem::whereKey($id)->update([
-                    'original_rate' => $rate,
-                    'amount' => round((float) $item->quantity * $rate, 2),
-                    'updated_at' => now(),
-                ]);
+                if ($this->sameRate($item->original_rate, $rate)) {
+                    $unchanged++;
+
+                    continue;
+                }
+
+                $item->original_rate = $rate;
+                if ($item->approved_rate === null) {
+                    $item->amount = round((float) $item->quantity * $rate, 2);
+                }
+                $item->save();
                 $updated++;
             }
 
@@ -167,12 +249,12 @@ class BoqEstimateImporter
             $boq->update(['metadata' => $metadata]);
         });
 
-        return [
-            'updated' => $updated,
-            'unchanged' => count($rates) - $updated,
-            'unmatched' => $unmatched,
-            'rows' => $rows,
-        ];
+        return compact('updated', 'unchanged', 'locked');
+    }
+
+    private function sameRate(mixed $current, float $rate): bool
+    {
+        return $current !== null && abs((float) $current - $rate) < 0.005;
     }
 
     /**

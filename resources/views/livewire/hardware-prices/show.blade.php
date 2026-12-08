@@ -192,7 +192,7 @@
                                     <td class="is-numeric">{{ $amount($row['closing']) }}</td>
                                     <td class="is-numeric whitespace-nowrap">
                                         @if($row['change'] === null)
-                                            <span class="text-slate-400">—</span>
+                                            <span class="text-slate-400">{{ __('No previous price') }}</span>
                                         @elseif($row['change'] == 0)
                                             <span class="text-slate-500">{{ __('No change') }}</span>
                                         @else

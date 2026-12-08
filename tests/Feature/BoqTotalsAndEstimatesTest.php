@@ -191,8 +191,39 @@ class BoqTotalsAndEstimatesTest extends TestCase
             ->assertSee('Estimated amount')
             ->set('estimatesFile', UploadedFile::fake()->createWithContent('rates.csv', "Description,Estimated Rate\nExcavation,1500\n"))
             ->call('uploadEstimates')
-            ->assertHasNoErrors();
+            ->assertHasNoErrors()
+            ->assertSee('Review estimated prices')
+            ->tap(fn () => $this->assertNull($item->fresh()->original_rate)) // preview only, nothing saved
+            ->call('confirmEstimates')
+            ->assertSet('estimatePlan', null);
 
         $this->assertEquals(1500, $item->fresh()->original_rate);
+        $this->assertDatabaseHas('boq_item_price_histories', ['boq_item_id' => $item->id, 'field' => 'original_rate']);
+    }
+
+    public function test_estimates_never_change_approved_items(): void
+    {
+        $approved = $this->item(['description' => 'Excavation', 'quantity' => 10, 'status' => 'approved',
+            'original_rate' => 1000, 'approved_rate' => 1200, 'amount' => 12000]);
+        $open = $this->item(['description' => 'Backfill', 'quantity' => 2, 'status' => 'pending', 'original_rate' => null, 'approved_rate' => null]);
+
+        $component = \Livewire\Livewire::actingAs($this->user)
+            ->test(\App\Livewire\Boqs\Show::class, ['boq' => $this->boq])
+            ->set('estimatesFile', UploadedFile::fake()->createWithContent('rates.csv', "Description,Estimated Rate\nExcavation,1500\nBackfill,300\nNo such item,5\n"))
+            ->call('uploadEstimates');
+
+        $preview = $component->viewData('estimatePreview');
+        $this->assertSame(1, $preview['locked']);
+        $this->assertSame([$open->id], array_column($preview['changes'], 'id'));
+        $this->assertCount(1, $component->get('estimateUnmatched'));
+
+        $component->call('confirmEstimates');
+
+        $approved->refresh();
+        $this->assertEquals(1000, $approved->original_rate);
+        $this->assertEquals(1200, $approved->approved_rate);
+        $this->assertEquals(12000, $approved->amount);
+        $this->assertEquals(300, $open->fresh()->original_rate);
+        $this->assertEquals(600, $open->fresh()->amount);
     }
 }

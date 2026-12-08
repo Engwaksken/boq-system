@@ -270,6 +270,32 @@ class BoqItem extends Model
     }
 
     /**
+     * Scope: open items (not yet approved) that are not linked to a material or
+     * supplier price. Approved items are settled, so they no longer need matching.
+     */
+    public function scopeNeedsMatch($query)
+    {
+        return $query->whereNull('hardware_price_id')
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'approved'));
+    }
+
+    /**
+     * Scope: open items (not yet approved) without a suggested rate. A missing rate
+     * is distinct from a matched item whose price is still being looked up.
+     */
+    public function scopeNeedsPrice($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('ai_suggested_rate')->orWhere('ai_suggested_rate', '<=', 0))
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'approved'));
+    }
+
+    /** Scope: items not yet approved (approved rates are only changed by a revision). */
+    public function scopeNotApproved($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'approved'));
+    }
+
+    /**
      * Scope: Items that have been successfully priced.
      */
     public function scopePriced($query)

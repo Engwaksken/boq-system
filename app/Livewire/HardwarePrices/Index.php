@@ -62,6 +62,10 @@ class Index extends Component
     #[Url(except: '')]
     public string $source = '';
 
+    /** Only prices the user has bookmarked (their saved favourites). */
+    #[Url(except: false)]
+    public bool $bookmarked = false;
+
     public ?int $editingId = null;
 
     public bool $showForm = false;
@@ -120,7 +124,7 @@ class Index extends Component
 
     public function clearFilters(): void
     {
-        $this->reset(['search', 'priceType', 'category', 'supplier', 'location', 'region', 'brand', 'updated', 'sort', 'source']);
+        $this->reset(['search', 'priceType', 'category', 'supplier', 'location', 'region', 'brand', 'updated', 'sort', 'source', 'bookmarked']);
         $this->resetPage();
     }
 
@@ -137,6 +141,11 @@ class Index extends Component
     }
 
     public function updatedStatus(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedBookmarked(): void
     {
         $this->resetPage();
     }
@@ -590,6 +599,10 @@ class Index extends Component
                 ->when(
                     $this->source === 'general',
                     fn ($query) => $query->whereNull('organisation_id')
+                )
+                ->when(
+                    $this->bookmarked,
+                    fn ($query) => $query->whereIn('id', auth()->user()->hardwareBookmarks()->select('hardware_price_id'))
                 )
                 ->when(
                     $this->source === 'mine' && $organisationId !== null,
