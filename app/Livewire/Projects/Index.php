@@ -5,6 +5,7 @@ namespace App\Livewire\Projects;
 use App\Models\Project;
 use App\Livewire\Concerns\WithBulkSelection;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -17,6 +18,13 @@ class Index extends Component
     use WithPagination;
 
     public string $search = '';
+
+    /** Attention filter, bound to ?filter= so the dashboard queue links to the exact list. */
+    #[Url(except: '')]
+    public string $filter = '';
+
+    public const FILTERS = ['', 'overdue', 'due-soon', 'draft-no-boq', 'no-date'];
+
     public int $perPage = 15;
     #[\Livewire\Attributes\Locked] // only changed via sortBy(), which whitelists columns
     public string $sortBy = 'created_at';
@@ -29,6 +37,29 @@ class Index extends Component
     public function updatedSearch(): void
     {
         $this->resetPage();
+    }
+
+    public function updatedFilter(): void
+    {
+        $this->resetPage();
+    }
+
+    /** Same rules as the dashboard's Today queue, so its counts match this list. */
+    private function applyFilter($query): void
+    {
+        $today = now()->toDateString();
+        $open = fn ($q) => $q->whereIn('status', ['draft', 'active']);
+
+        match ($this->filter) {
+            'overdue' => $open($query)->whereNotNull('expected_completion_date')
+                ->whereDate('expected_completion_date', '<', $today),
+            'due-soon' => $open($query)->whereNotNull('expected_completion_date')
+                ->whereDate('expected_completion_date', '>=', $today)
+                ->whereDate('expected_completion_date', '<=', now()->addDays((int) config('boqs.deadline_warning_days', 7))->toDateString()),
+            'draft-no-boq' => $query->where('status', 'draft')->whereDoesntHave('boqs'),
+            'no-date' => $open($query)->whereNull('expected_completion_date'),
+            default => $query,
+        };
     }
 
     public function updatedPerPage(): void
@@ -82,6 +113,9 @@ class Index extends Component
     public function render()
     {
         $user = auth()->user();
+        if (! in_array($this->filter, self::FILTERS, true)) {
+            $this->filter = '';
+        }
         $canViewBoqs = $user->hasPermission('boq.view');
         $boqScope = fn ($query) => $query->where('organisation_id', $user->organisation_id)
             ->when(! $canViewBoqs, fn ($query) => $query->whereRaw('1 = 0'));
@@ -94,6 +128,7 @@ class Index extends Component
                     ->orWhere('client', 'like', "%{$this->search}%")
                     ->orWhere('location', 'like', "%{$this->search}%");
             }))
+            ->tap(fn ($query) => $this->applyFilter($query))
             ->withCount(['boqs' => $boqScope])
             ->orderBy($this->sortBy, $this->sortDir)
             ->paginate($this->exportPageSize($this->perPage));

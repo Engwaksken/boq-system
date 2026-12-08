@@ -6,6 +6,7 @@ use App\Models\Boq;
 use App\Models\HardwarePrice;
 use App\Models\Project;
 use App\Services\SubscriptionService;
+use App\Services\TodayQueue;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
 
@@ -32,7 +33,14 @@ class Dashboard extends Component
 
     public $recentProjects;
 
-    public $attentionProjects;
+    /** When the Today queue was last built, shown so users know how current it is. */
+    public ?string $refreshedAt = null;
+
+    /** Rebuild the dashboard from current data (the Today queue's "Refresh" button). */
+    public function refreshQueue(): void
+    {
+        $this->mount();
+    }
 
     public function mount(): void
     {
@@ -61,18 +69,16 @@ class Dashboard extends Component
             ->limit(5)
             ->get(['id', 'name', 'code', 'status', 'progress', 'start_date', 'expected_completion_date', 'contract_value', 'currency']);
 
-        // Projects due within 14 days (or already overdue) so they are not lost track of.
-        $this->attentionProjects = Project::accessibleTo($user)
-            ->whereIn('status', ['draft', 'active'])
-            ->whereNotNull('expected_completion_date')
-            ->where('expected_completion_date', '<=', now()->addDays(14)->toDateString())
-            ->orderBy('expected_completion_date')
-            ->limit(5)
-            ->get(['id', 'name', 'code', 'status', 'progress', 'expected_completion_date']);
+        $this->refreshedAt = now()->toIso8601String();
     }
 
-    public function render()
+    public function render(TodayQueue $queue)
     {
-        return view('livewire.dashboard');
+        $today = $queue->for(auth()->user());
+
+        return view('livewire.dashboard', [
+            'today' => $today,
+            'todaySummary' => $queue->summary($today),
+        ]);
     }
 }

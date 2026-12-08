@@ -11,6 +11,7 @@ use App\Services\PriceMatchingService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use Livewire\WithPagination;
@@ -76,7 +77,12 @@ class Show extends Component
     public string $rejectionReason = '';
 
     public string $itemSearch = '';
+
+    /** Item filter; bound to ?status= so the dashboard can link to an exact list. */
+    #[Url(as: 'status', except: 'all')]
     public string $itemStatus = 'all';
+
+    public const ITEM_STATUSES = ['all', 'matched', 'unmatched', 'unpriced', 'pending', 'reviewed', 'approved', 'rejected'];
     public int $itemsPerPage = 25;
 
     public array $itemsPerPageOptions = [
@@ -102,6 +108,10 @@ class Show extends Component
         $this->boq = $boq;
         $this->refreshBoq();
 
+        if (! in_array($this->itemStatus, self::ITEM_STATUSES, true)) {
+            $this->itemStatus = 'all';
+        }
+
         $this->pdfUrl = route(
             'boqs.pdf',
             $boq
@@ -115,6 +125,10 @@ class Show extends Component
 
     public function updatedItemStatus(): void
     {
+        if (! in_array($this->itemStatus, self::ITEM_STATUSES, true)) {
+            $this->itemStatus = 'all';
+        }
+
         $this->resetPage('itemsPage');
     }
 
@@ -377,9 +391,7 @@ class Show extends Component
     /** Items without a suggested price that can still be priced (not approved). */
     private function unpricedQuery($query)
     {
-        return $query
-            ->where(fn ($q) => $q->whereNull('ai_suggested_rate')->orWhere('ai_suggested_rate', '<=', 0))
-            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'approved'));
+        return $query->needsPrice();
     }
 
     /** @param  list<int>  $ids */
@@ -1474,10 +1486,7 @@ class Show extends Component
                 ->when(
                     $this->itemStatus
                         === 'unmatched',
-                    fn ($query) =>
-                        $query->whereNull(
-                            'hardware_price_id'
-                        )
+                    fn ($query) => $query->needsMatch()
                 )
 
                 ->when(
@@ -1534,6 +1543,9 @@ class Show extends Component
                     'SUM(CASE WHEN hardware_price_id IS NOT NULL THEN 1 ELSE 0 END) as matched'
                 )
                 ->selectRaw(
+                    "SUM(CASE WHEN hardware_price_id IS NULL AND (status IS NULL OR status != 'approved') THEN 1 ELSE 0 END) as unmatched"
+                )
+                ->selectRaw(
                     "SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) as pending"
                 )
                 ->selectRaw(
@@ -1563,18 +1575,7 @@ class Show extends Component
                     ?? 0
                 ),
 
-            'unmatched' =>
-                max(
-                    0,
-                    (int) (
-                        $stats->total
-                        ?? 0
-                    )
-                    - (int) (
-                        $stats->matched
-                        ?? 0
-                    )
-                ),
+            'unmatched' => (int) ($stats->unmatched ?? 0),
 
             'pending' =>
                 (int) (

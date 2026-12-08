@@ -58,6 +58,16 @@
                 </div>
             </x-ui.field>
 
+            <x-ui.field :label="__('Show')" for="project-filter" class="w-full sm:w-52">
+                <select id="project-filter" wire:model.live="filter" class="boq-field">
+                    <option value="">{{ __('All projects') }}</option>
+                    <option value="overdue">{{ __('Overdue') }}</option>
+                    <option value="due-soon">{{ trans_choice('Due within :count day|Due within :count days', (int) config('boqs.deadline_warning_days', 7), ['count' => (int) config('boqs.deadline_warning_days', 7)]) }}</option>
+                    <option value="draft-no-boq">{{ __('Drafts without a BOQ') }}</option>
+                    <option value="no-date">{{ __('No completion date') }}</option>
+                </select>
+            </x-ui.field>
+
             <x-ui.field :label="__('Sort By')" for="project-sort" class="w-full sm:w-44">
                 <select id="project-sort" class="boq-field" wire:change="sortBy($event.target.value)">
                     @foreach($sortOptions as $field => $label)

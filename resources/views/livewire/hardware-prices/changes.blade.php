@@ -145,7 +145,7 @@
                                 <div class="boq-table-meta">{{ $price->location }}</div>
                             @endif
                         </td>
-                        <td class="is-numeric whitespace-nowrap text-slate-500"><x-money :amount="$price->previous_price" :currency="$price->currency" /></td>
+                        <td class="is-numeric whitespace-nowrap text-slate-500">@if($price->previous_price !== null)<x-money :amount="$price->previous_price" :currency="$price->currency" />@else<span class="boq-table-empty">{{ __('No previous price') }}</span>@endif</td>
                         <td class="is-numeric whitespace-nowrap font-semibold text-slate-900">
                             <x-money :amount="$price->price" :currency="$price->currency" />
                             @if($price->unit)

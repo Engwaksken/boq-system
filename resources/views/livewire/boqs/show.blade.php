@@ -271,7 +271,7 @@
                     {{ __('Price review') }}
                     <span class="boq-badge">{{ trans_choice(':count item|:count items', $itemStats['total'], ['count' => \App\Support\Format::number($itemStats['total'], 0)]) }}</span>
                 </h2>
-                <p class="boq-card-subtitle">{{ __('Suggested rates require review before approval.') }}</p>
+                <p class="boq-card-subtitle">{{ __('Suggested rates require review before approval.') }} {{ trans_choice(':count item is unmatched|:count items are unmatched', $itemStats['unmatched'], ['count' => \App\Support\Format::number($itemStats['unmatched'], 0)]) }} · {{ trans_choice(':count item has no suggested price|:count items have no suggested price', $itemStats['unpriced'], ['count' => \App\Support\Format::number($itemStats['unpriced'], 0)]) }}</p>
             </div>
         </div>
 

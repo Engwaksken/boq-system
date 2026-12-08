@@ -171,12 +171,13 @@ class Project extends Model
     }
 
     /** Active/draft project due within the given number of days (including today). */
-    public function isDueSoon(int $days = 14): bool
+    public function isDueSoon(?int $days = null): bool
     {
         if (! in_array($this->status, ['draft', 'active'], true)) {
             return false;
         }
 
+        $days ??= (int) config('boqs.deadline_warning_days', 7);
         $remaining = $this->remainingDays();
 
         return $remaining !== null && $remaining >= 0 && $remaining <= $days;

@@ -297,8 +297,9 @@ class PriceMatchingService
                 'lowest' => $price->price,
                 'highest' => $price->price,
                 'average' => $price->price,
-                'change' => 0,
-                'change_percent' => 0,
+                // No earlier price to compare with: report "no baseline", not a 0% change.
+                'change' => null,
+                'change_percent' => null,
                 'trend' => 'stable',
             ];
         }
@@ -312,10 +313,13 @@ class PriceMatchingService
         $first = $histories->first()->price;
         $last = $price->price;
         $change = $last - $first;
-        $changePercent = $first > 0 ? round(($change / $first) * 100, 2) : 0;
+        // A zero or missing first price has no meaningful percentage change.
+        $changePercent = $first > 0 ? round(($change / $first) * 100, 2) : null;
 
         $trend = 'stable';
-        if ($changePercent > 5) {
+        if ($changePercent === null) {
+            $trend = 'stable';
+        } elseif ($changePercent > 5) {
             $trend = 'rising';
         } elseif ($changePercent < -5) {
             $trend = 'falling';
