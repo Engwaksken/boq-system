@@ -30,6 +30,9 @@ class StoreExpenseRequest extends FormRequest
             'payment_method' => ['nullable', 'string', 'max:100'],
             'is_planned' => ['sometimes', 'boolean'],
             'explanation' => ['exclude_if:is_planned,true', 'required_if:is_planned,false', 'required_without:is_planned', 'nullable', 'string', 'max:10000'],
+            // Set by the mobile app for expenses recorded offline: sending the same one
+            // again (after a lost response) returns the expense instead of a duplicate error.
+            'client_reference' => ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/'],
             'total' => ['exclude'], 'purchaser_user_id' => ['exclude'],
             'organisation_id' => ['exclude'], 'creator_user_id' => ['exclude'],
         ];

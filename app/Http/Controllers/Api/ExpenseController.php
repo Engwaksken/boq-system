@@ -51,7 +51,8 @@ class ExpenseController extends Controller
     {
         $expense = app(ExpenseService::class)->create($request->user(), $request->validated());
 
-        return (new ExpenseResource($expense))->response()->setStatusCode(201);
+        // 200 when an offline expense was sent again and the saved one is returned.
+        return (new ExpenseResource($expense))->response()->setStatusCode($expense->wasRecentlyCreated ? 201 : 200);
     }
 
     /**

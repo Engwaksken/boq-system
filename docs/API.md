@@ -128,6 +128,8 @@ Generated from `php artisan route:list --path=api` on 2026-12-09 (165 endpoints)
 | PUT | `/api/v1/expenses/{expense}` | token | rate limit 10,1 | ExpenseController@update |
 | POST | `/api/v1/expenses/{expense}/receipts` | token | rate limit 10,1 | ExpenseReceiptController@store |
 
+`POST /api/v1/expenses` accepts an optional `client_reference` (letters, digits, `-`, `_`; up to 64). The mobile app sets it on expenses recorded offline. If the same person sends an identical expense again with a reference (for example after the first response was lost), the saved expense is returned with status 200 instead of a 409 duplicate error. Without a reference, or from another person, an identical expense is still refused with 409.
+
 ## faqs
 
 | Method | Path | Auth | Requirements | Handler |
