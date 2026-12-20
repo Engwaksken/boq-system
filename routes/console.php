@@ -36,12 +36,15 @@ Schedule::command('hardware:fetch-daily --limit='.$hardwareScanLimit)
     ->withoutOverlapping();
 
 // Works on hosting without a supervisor-managed worker: the per-minute cron drains
-// the queue (BOQ generation, pricing jobs). A dedicated `queue:work` process is still
-// preferred when available.
-Schedule::command('queue:work --stop-when-empty --max-time=55 --tries=3')
-    ->everyMinute()
-    ->withoutOverlapping()
-    ->runInBackground();
+// the queue (BOQ generation, pricing jobs). With a permanent worker running
+// (deploy/supervisor, deploy/systemd), set QUEUE_SCHEDULED_WORKER=false so the two
+// do not compete; jobs then start within seconds instead of up to a minute.
+if (config('boqs.scheduled_queue_worker', true)) {
+    Schedule::command('queue:work --stop-when-empty --max-time=55 --tries=3')
+        ->everyMinute()
+        ->withoutOverlapping()
+        ->runInBackground();
+}
 
 Schedule::command('subscriptions:expire')
     ->hourly()
@@ -62,6 +65,10 @@ Schedule::command('notifications:digest weekly')
     ->weeklyOn(1, '08:00')
     ->timezone(App\Support\Regional::timezone())
     ->withoutOverlapping();
+
+// Morning brief: runs hourly and sends to users for whom it is now the brief hour
+// (config/messaging.php, default 07:00) in their own timezone.
+Schedule::command('notifications:morning')->hourlyAt(0)->withoutOverlapping();
 
 // Nudge owners and assigned members before (and after) a project deadline.
 Schedule::command('projects:remind')

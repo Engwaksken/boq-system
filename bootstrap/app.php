@@ -34,6 +34,11 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('api', \App\Http\Middleware\EnforceMaintenanceMode::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Email an alert for unexpected production errors (ERROR_ALERT_EMAIL).
+        $exceptions->report(function (\Throwable $e): void {
+            \App\Support\ErrorAlerts::report($e);
+        });
+
         $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
             // Only intercept API requests. Delegating web exceptions to the custom
             // Handler would call parent::render(), which re-invokes this callback

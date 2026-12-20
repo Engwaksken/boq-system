@@ -35,7 +35,7 @@ trait ExportsTables
         if (str_starts_with(static::class, 'App\\Livewire\\HardwarePrices\\') || static::class === \App\Livewire\SupplierRatings\Index::class) {
             abort_unless(auth()->user()->hasPermission('hardware-prices.view'), 403);
         }
-        abort_unless(in_array($format, ['csv', 'pdf'], true), 422);
+        abort_unless(in_array($format, ['csv', 'pdf', 'xlsx'], true), 422);
         $definitions = config('page-exports')[static::class] ?? [];
         abort_if($definitions === [], 404);
         if (property_exists($this, 'activeTab') && isset($definitions[$this->activeTab])) {
@@ -73,6 +73,56 @@ trait ExportsTables
         }
         abort_if($sections === [], 403);
 
-        return app(TableExportService::class)->download($sections, $format);
+        return app(TableExportService::class)->download($sections, $format, $this->exportMeta());
+    }
+
+    /** Title, company, currency and the filters in use, printed on every export. */
+    protected function exportMeta(): array
+    {
+        $user = auth()->user();
+
+        return [
+            'title' => $this->exportTitle(),
+            'company' => $user?->companyProfile?->company_name ?: $user?->organisation?->name,
+            'currency' => \App\Support\Regional::currency(),
+            'filters' => $this->appliedFilters(),
+        ];
+    }
+
+    protected function exportTitle(): string
+    {
+        $title = \Illuminate\Support\Str::headline(class_basename(static::class) === 'Index'
+            ? \Illuminate\Support\Str::afterLast(\Illuminate\Support\Str::beforeLast(static::class, '\\'), '\\')
+            : class_basename(static::class));
+        // A word like "Admin" can match a translation file (lang/en/admin.php), which returns an array.
+        $translated = __($title);
+
+        return is_string($translated) ? $translated : $title;
+    }
+
+    /**
+     * Filters the user has set: every public property bound to the URL whose
+     * value differs from its default.
+     *
+     * @return array<string, string>
+     */
+    protected function appliedFilters(): array
+    {
+        $filters = [];
+        $reflection = new \ReflectionClass($this);
+        $defaults = $reflection->getDefaultProperties();
+
+        foreach ($reflection->getProperties(\ReflectionProperty::IS_PUBLIC) as $property) {
+            if ($property->getAttributes(\Livewire\Attributes\Url::class) === []) {
+                continue;
+            }
+            $value = $property->getValue($this);
+            if ($value === null || $value === '' || $value === false || $value === [] || $value === ($defaults[$property->getName()] ?? null)) {
+                continue;
+            }
+            $filters[\Illuminate\Support\Str::headline($property->getName())] = is_array($value) ? implode(', ', $value) : (is_bool($value) ? __('Yes') : (string) $value);
+        }
+
+        return $filters;
     }
 }

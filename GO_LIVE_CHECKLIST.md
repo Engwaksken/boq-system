@@ -14,7 +14,10 @@
 - [ ] `php artisan migrate --force` completed.
 - [ ] `php artisan storage:link` completed.
 - [ ] Scheduler cron runs every minute.
-- [ ] Queue worker is running.
+- [ ] Queue worker is running (permanent worker preferred; then `QUEUE_SCHEDULED_WORKER=false`).
+- [ ] `php artisan notifications:morning --now --dry-run` lists the expected people.
+- [ ] SMS / WhatsApp configured, or left on the `log` driver on purpose.
+- [ ] `php artisan boqs:benchmark <email>` p95 under 2 seconds on production data.
 - [ ] `php artisan schedule:list` shows hardware fetch, expiry and payment reconciliation.
 - [ ] `php artisan queue:failed` has no unexplained failures.
 

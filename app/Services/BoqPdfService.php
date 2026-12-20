@@ -87,7 +87,9 @@ class BoqPdfService
 
         $lines = $items->map(function ($item) {
             $rate = $item->approved_rate ?? $item->reviewed_rate ?? $item->original_rate ?? $item->ai_suggested_rate;
-            $amount = $item->amount !== null && (float) $item->amount > 0
+            // A stored amount (including a nil amount of 0) is used as is; only a
+            // missing amount is calculated from quantity × rate.
+            $amount = $item->amount !== null
                 ? (float) $item->amount
                 : (float) $item->quantity * (float) $rate;
 

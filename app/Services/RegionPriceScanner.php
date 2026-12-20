@@ -161,7 +161,8 @@ class RegionPriceScanner
                 $existing->update($attributes);
                 $status = 'updated';
             } else {
-                HardwarePrice::create($attributes + ['organisation_id' => $organisationId]);
+                // A new AI-collected price waits for a person to check it before BOQ pricing uses it.
+                HardwarePrice::create($attributes + ['organisation_id' => $organisationId, 'review_status' => HardwarePrice::REVIEW_PENDING]);
                 $status = 'created';
             }
 

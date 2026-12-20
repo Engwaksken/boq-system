@@ -36,6 +36,9 @@
                             </p>
                         </div>
                         @if($canManage || auth()->id() === $followUp->created_by)
+                            <button type="button" class="boq-btn-ghost" wire:click="editFollowUp({{ $followUp->id }})" title="{{ __('Reassign or reschedule') }}">
+                                <i class="fas fa-pen" aria-hidden="true"></i><span class="sr-only">{{ __('Reassign or reschedule') }}</span>
+                            </button>
                             <button type="button" class="boq-btn-ghost" wire:click="delete({{ $followUp->id }})" wire:confirm="{{ __('Delete this follow-up?') }}" title="{{ __('Delete') }}">
                                 <i class="fas fa-trash" aria-hidden="true"></i><span class="sr-only">{{ __('Delete') }}</span>
                             </button>
@@ -70,7 +73,7 @@
     </x-ui.card>
 
     @if($showForm)
-        <x-ui.modal wire:key="follow-up-form" id="follow-up-form" :title="__('Add follow-up')" icon="fa-list-check" size="sm" close="$set('showForm', false)" submit="save">
+        <x-ui.modal wire:key="follow-up-form" id="follow-up-form" :title="$editingId ? __('Edit follow-up') : __('Add follow-up')" icon="fa-list-check" size="sm" close="$set('showForm', false)" submit="save">
             <div class="grid gap-4">
                 <x-ui.field :label="__('Task')" for="follow-up-title" error="form.title" required>
                     <input id="follow-up-title" type="text" wire:model="form.title" maxlength="255" required autofocus class="boq-field @error('form.title') has-error @enderror" placeholder="{{ __('e.g. Confirm steel prices with supplier') }}">
@@ -101,7 +104,7 @@
             </div>
             <x-slot:footer>
                 <x-ui.button variant="secondary" wire:click="$set('showForm', false)">{{ __('Cancel') }}</x-ui.button>
-                <x-ui.button type="submit" icon="fa-check" loading="save">{{ __('Add follow-up') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-check" loading="save">{{ $editingId ? __('Save changes') : __('Add follow-up') }}</x-ui.button>
             </x-slot:footer>
         </x-ui.modal>
     @endif

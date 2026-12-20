@@ -19,7 +19,7 @@ class PriceMatchingService
         $location = trim((string) ($location ?? $boqItem->boq->project->location));
 
         $query = HardwarePrice::query()
-            ->active()
+            ->usableForPricing()
             ->visibleTo($organisationId)
             ->whereRaw('LOWER(currency) = ?', [strtolower($boqItem->currency)]);
 
@@ -41,7 +41,7 @@ class PriceMatchingService
         $organisationId = $this->organisationId($boqItem);
         $location = trim((string) ($location ?? $boqItem->boq->project->location));
 
-        $query = HardwarePrice::active()
+        $query = HardwarePrice::usableForPricing()
             ->visibleTo($organisationId)
             ->whereRaw('LOWER(currency) = ?', [strtolower($boqItem->currency)]);
 
@@ -213,7 +213,7 @@ class PriceMatchingService
         // An approved rate is never replaced by a catalogue price.
         if ($boqItem->status === 'approved') {
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'boq_item' => 'This item is approved, so its rate cannot be changed.',
+                'boq_item' => 'This item is approved, so its rate cannot be changed. Create a BOQ revision to change it.',
             ]);
         }
 

@@ -42,13 +42,34 @@ class Changes extends Component
     #[Url(except: 'recent')]
     public string $sort = 'recent';
 
+    /** changed | new | unavailable */
+    #[Url(except: 'changed')]
+    public string $kind = 'changed';
+
+    /** Changes since this user last opened the page (shown once, then marked seen). */
+    public int $sinceLastVisit = 0;
+
+    public ?string $lastVisitAt = null;
+
     public int $perPage = 20;
+
+    public function mount(HardwarePriceChanges $changes): void
+    {
+        $user = auth()->user();
+        if ($user->price_changes_seen_at !== null) {
+            $this->lastVisitAt = \Illuminate\Support\Carbon::parse($user->price_changes_seen_at)->toIso8601String();
+            $this->sinceLastVisit = $changes->base($user->organisation_id, HardwarePriceChanges::filters(['period' => 'all']))
+                ->where('price_changed_at', '>', $user->price_changes_seen_at)
+                ->count();
+        }
+        $user->forceFill(['price_changes_seen_at' => now()])->saveQuietly();
+    }
 
     public function updated(string $property): void
     {
         // Ignore tampered values instead of building a broken query.
         $valid = HardwarePriceChanges::filters($this->filterValues());
-        foreach (['period', 'direction', 'source', 'sort'] as $key) {
+        foreach (['period', 'direction', 'source', 'sort', 'kind'] as $key) {
             $this->{$key} = $valid[$key];
         }
 
@@ -57,7 +78,7 @@ class Changes extends Component
 
     public function clearFilters(): void
     {
-        $this->reset(['search', 'period', 'direction', 'category', 'source', 'sort']);
+        $this->reset(['search', 'period', 'direction', 'category', 'source', 'sort', 'kind']);
         $this->resetPage();
     }
 
@@ -70,6 +91,7 @@ class Changes extends Component
             'category' => $this->category,
             'source' => $this->source,
             'sort' => $this->sort,
+            'kind' => $this->kind,
         ];
     }
 
@@ -85,6 +107,9 @@ class Changes extends Component
             'stats' => $changes->stats($base),
             'categories' => $changes->categories($organisationId),
             'hasOwnPrices' => $organisationId !== null,
+            'kindCounts' => collect(HardwarePriceChanges::KINDS)->mapWithKeys(fn ($kind) => [
+                $kind => $changes->base($organisationId, HardwarePriceChanges::filters(['kind' => $kind] + $this->filterValues()))->count(),
+            ])->all(),
         ]);
     }
 }

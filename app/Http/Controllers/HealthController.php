@@ -40,6 +40,8 @@ class HealthController extends Controller
             if (config('queue.default') === 'database' && Schema::hasTable('jobs')) {
                 $queue['pending'] = DB::table('jobs')->count();
                 $oldest = DB::table('jobs')->min('created_at');
+                $queue['oldest_wait_seconds'] = $oldest ? max(0, now()->timestamp - (int) $oldest) : 0;
+                $queue['worker'] = config('boqs.scheduled_queue_worker', true) ? 'scheduled (every minute)' : 'permanent';
                 // A job waiting over 15 minutes usually means no worker is running.
                 if ($oldest && now()->timestamp - (int) $oldest > 900) {
                     $queue['status'] = 'degraded';

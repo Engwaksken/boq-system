@@ -97,6 +97,22 @@ class Dashboard extends Component
         ]);
     }
 
+    /** Create a labelled sample project to explore (once). */
+    public function createSampleProject(\App\Services\OnboardingService $onboarding): void
+    {
+        $user = auth()->user();
+        abort_unless($user->hasPermission('projects.create'), 403);
+        if ($onboarding->hasSample($user)) {
+            session()->flash('message', __('You already have a sample project.'));
+
+            return;
+        }
+
+        $project = $onboarding->createSample($user);
+        session()->flash('message', __('Sample project created. Open it to try pricing and review.'));
+        $this->redirectRoute('projects.show', $project);
+    }
+
     /** Rebuild the dashboard from current data (the Today queue's "Refresh" button). */
     public function refreshQueue(): void
     {
@@ -138,7 +154,12 @@ class Dashboard extends Component
         $all = $queue->entries(auth()->user());
         $today = $all->whereNull('snooze')->values();
 
+        $onboarding = app(\App\Services\OnboardingService::class);
+        $checklist = $onboarding->checklist(auth()->user());
+
         return view('livewire.dashboard', [
+            'checklist' => collect($checklist)->every('done') ? null : $checklist,
+            'canCreateSample' => auth()->user()->hasPermission('projects.create') && ! $onboarding->hasSample(auth()->user()),
             'today' => $today,
             'snoozed' => $all->whereNotNull('snooze')->values(),
             'todaySummary' => $queue->summary($today),

@@ -88,6 +88,11 @@ Route::get('/pwa/icons/{variant}.png', [\App\Http\Controllers\PwaController::cla
     ->name('pwa.icon');
 
 Route::get('/shared/boqs/{boq}/pdf', function (\App\Models\Boq $boq, \App\Services\BoqPdfService $pdfs) {
+    // Only when opened by someone other than a signed-in member of the BOQ's team.
+    if (! auth()->check() || auth()->user()->organisation_id !== $boq->organisation_id) {
+        app(\App\Services\ClientActivityNotifier::class)->sharedPdfOpened($boq);
+    }
+
     try {
         return $pdfs->pdf($boq)->stream($pdfs->filename($boq))
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
@@ -135,6 +140,9 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/team/assignments', TeamAssignments::class)->middleware('verified')->name('team.assignments');
     Route::get('/expenses', ExpensesIndex::class)->middleware('verified')->name('expenses.index');
     Route::get('/reports/accounting', \App\Livewire\Reports\Accounting::class)->middleware('verified')->name('reports.accounting');
+    Route::get('/reports/projects', \App\Livewire\Reports\ProjectSummary::class)->middleware('verified')->name('reports.projects');
+    Route::get('/reports/actions', \App\Livewire\Reports\Actions::class)->middleware('verified')->name('reports.actions');
+    Route::get('/reports/adoption', \App\Livewire\Reports\Adoption::class)->middleware('verified')->name('reports.adoption');
     Route::get('/expense-receipts/{receipt}/download', [\App\Http\Controllers\Api\ExpenseReceiptController::class, 'download'])
         ->middleware(['verified', 'throttle:30,1'])->name('expense-receipts.download');
 

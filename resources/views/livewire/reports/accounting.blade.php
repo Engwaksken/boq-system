@@ -1,5 +1,7 @@
 <div class="boq-page-stack">
     <x-ui.page-header :title="__('Project Accounting')" icon="fa-chart-pie" :subtitle="__('Track BOQ budget against recorded expenditure and the remaining balance.')" />
+
+    <x-reports-nav />
     <x-ui.flash />
 
     <x-ui.card :padded="false">

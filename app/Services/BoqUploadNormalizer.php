@@ -56,6 +56,9 @@ class BoqUploadNormalizer
             $this->fail($attribute, 'The uploaded file is empty. Choose the BOQ file again.');
         }
 
+        // Optional virus scan (config/boqs.php "clamav"); off unless configured.
+        \App\Support\VirusScanner::assertClean($source, $attribute);
+
         $temporary = null;
         $unpacked = null;
 

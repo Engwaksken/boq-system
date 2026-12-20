@@ -84,20 +84,31 @@ class Create extends Component
             return 'BOQ uploaded, but your plan has no BOQ imports left. Upgrade or buy a top-up, then press "Generate BOQ".';
         }
 
+        $started = microtime(true);
+        $record = fn (string $action, array $values) => \App\Support\Activity::record($action, $boq, \App\Support\Activity::boqRef($boq->id), null,
+            $values + ['kind' => 'boq_upload', 'duration_ms' => (int) round((microtime(true) - $started) * 1000)], $boq->organisation_id);
+
         try {
             set_time_limit(300);
             $count = app(\App\Services\BoqExtractionService::class)->extract($boq)['count'];
         } catch (\Illuminate\Validation\ValidationException $e) {
+            $record('import.failed', ['reason' => 'unreadable']);
+
             return 'BOQ uploaded, but the items could not be read: '.collect($e->errors())->flatten()->first();
         } catch (\Throwable $e) {
             report($e);
+            $record('import.failed', ['reason' => 'error']);
 
             return 'BOQ uploaded, but the items could not be read. Check the file layout and try "Generate BOQ".';
         }
 
         if ($count === 0) {
+            $record('import.failed', ['reason' => 'no_rows']);
+
             return 'BOQ uploaded, but no item rows were found. Check that the sheet has Description, Unit, Quantity and Rate columns.';
         }
+
+        $record('import.completed', ['rows' => $count]);
 
         $boq->update(['status' => 'under_review']);
 

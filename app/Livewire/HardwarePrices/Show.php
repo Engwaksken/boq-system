@@ -38,6 +38,13 @@ class Show extends Component
         $this->hardwarePrice = $hardwarePrice->load([
             'priceHistories' => fn ($q) => $q->orderBy('recorded_at', 'desc')->limit(50),
         ]);
+
+        // "Recently viewed" list for this user (one row per price, newest first).
+        \Illuminate\Support\Facades\DB::table('recent_price_views')->upsert(
+            [['user_id' => auth()->id(), 'hardware_price_id' => $hardwarePrice->id, 'viewed_at' => now()]],
+            ['user_id', 'hardware_price_id'],
+            ['viewed_at'],
+        );
     }
 
     public function updatedMonths(): void

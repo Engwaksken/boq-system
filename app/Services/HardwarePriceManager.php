@@ -14,6 +14,12 @@ use Illuminate\Validation\Rule;
 
 class HardwarePriceManager
 {
+    /** Validate a price without saving it (import preview). @throws \Illuminate\Validation\ValidationException */
+    public function check(array $attributes): array
+    {
+        return $this->validate($attributes);
+    }
+
     public function create(
         ?int $organisationId,
         array $attributes
@@ -228,8 +234,18 @@ class HardwarePriceManager
                     'source_reference',
                     'fetched_at',
                     'is_active',
+                    'material_code',
+                    'valid_until',
+                    'tax_inclusive',
+                    'delivery_terms',
                 ]
             );
+
+        foreach (['valid_until', 'tax_inclusive', 'material_code', 'delivery_terms'] as $optional) {
+            if (array_key_exists($optional, $attributes) && $attributes[$optional] === '') {
+                $attributes[$optional] = null;
+            }
+        }
 
         $attributes['price_type'] =
             $attributes['price_type']
@@ -249,6 +265,8 @@ class HardwarePriceManager
                 'region',
                 'source_url',
                 'source_reference',
+                'material_code',
+                'delivery_terms',
             ]
             as $field
         ) {
@@ -383,6 +401,11 @@ class HardwarePriceManager
                     'required',
                     'boolean',
                 ],
+
+                'material_code' => ['nullable', 'string', 'max:50'],
+                'valid_until' => ['nullable', 'date'],
+                'tax_inclusive' => ['nullable', 'boolean'],
+                'delivery_terms' => ['nullable', 'string', 'max:191'],
             ]
         )->validate();
     }

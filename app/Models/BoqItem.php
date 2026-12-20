@@ -38,6 +38,21 @@ class BoqItem extends Model
         // Record an immutable history entry whenever an item's price changes.
         static::updated(function (self $boqItem): void {
             $boqItem->recordPriceHistory();
+
+            // Review decisions (reviewed / approved / rejected) go to the activity history.
+            if ($boqItem->wasChanged('status') && in_array($boqItem->status, ['reviewed', 'approved', 'rejected'], true)) {
+                \App\Support\Activity::record(
+                    'boq_item.'.$boqItem->status,
+                    $boqItem,
+                    \App\Support\Activity::boqRef($boqItem->boq_id),
+                    ['status' => $boqItem->getOriginal('status')],
+                    array_filter([
+                        'status' => $boqItem->status,
+                        'rate' => $boqItem->approved_rate ?? $boqItem->reviewed_rate,
+                        'reason' => $boqItem->status === 'rejected' ? $boqItem->rejection_reason : $boqItem->notes,
+                    ], fn ($value) => $value !== null && $value !== ''),
+                );
+            }
         });
     }
 
@@ -263,9 +278,10 @@ class BoqItem extends Model
      */
     public function scopeUnpriced($query)
     {
+        // pricing_status is an enum: unpriced (default), pricing, priced, failed, skipped.
         return $query->where(function ($q) {
             $q->whereNull('pricing_status')
-              ->orWhere('pricing_status', 'pending');
+              ->orWhere('pricing_status', 'unpriced');
         });
     }
 
@@ -327,7 +343,7 @@ class BoqItem extends Model
         $this->update([
             'pricing_job_id' => $jobId,
             'batch_number' => $batchNumber,
-            'pricing_status' => 'processing',
+            'pricing_status' => 'pricing',
             'pricing_error' => null,
         ]);
     }

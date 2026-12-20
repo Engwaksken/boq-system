@@ -184,6 +184,11 @@ class HardwarePriceController extends Controller
                 'region' => $item->region,
                 'source_reference' => $item->source_reference,
                 'fetched_at' => $item->fetched_at?->format('Y-m-d H:i'),
+                'valid_until' => $item->valid_until?->toDateString(),
+                'tax_inclusive' => $item->tax_inclusive,
+                'delivery_terms' => $item->delivery_terms,
+                'is_stale' => $item->isStale(),
+                'needs_review' => $item->review_status === \App\Models\HardwarePrice::REVIEW_PENDING,
                 'price_history' => [
                     'records' => count($prices),
                     'lowest' => min($prices),
@@ -201,23 +206,56 @@ class HardwarePriceController extends Controller
             ];
         })->values();
 
-        // Compare the items against each other, not only against their own history.
-        $cheapest = $comparison->min('price');
-        $comparison = $comparison->map(function (array $item) use ($cheapest) {
-            $item['variance_percent'] = $cheapest > 0 ? round((($item['price'] - $cheapest) / $cheapest) * 100, 2) : 0;
+        // Like-for-like only: same unit family (converted to a base unit), same
+        // currency and same tax basis. Offers outside the largest comparable group
+        // are shown but never ranked as cheapest. No currency is converted.
+        $comparison = $comparison->map(function (array $item) {
+            $basis = \App\Support\Units::basis($item['unit'], $item['specification']);
+            // A unit that cannot be converted is still comparable with offers in exactly the same unit.
+            if ($basis === null && trim((string) $item['unit']) !== '') {
+                $unit = mb_strtolower(trim((string) $item['unit']));
+                $basis = ['family' => 'unit:'.$unit, 'base' => $unit, 'factor' => 1.0, 'assumption' => null];
+            }
+            $tax = $item['tax_inclusive'] === null ? 'unknown' : ($item['tax_inclusive'] ? 'incl' : 'excl');
+            $item['base_unit'] = $basis['base'] ?? null;
+            $item['unit_price'] = $basis ? round($item['price'] / $basis['factor'], 4) : null;
+            $item['conversion_assumption'] = $basis['assumption'] ?? null;
+            $item['basis_key'] = $basis ? $basis['family'].'|'.strtoupper((string) $item['currency']).'|'.$tax : null;
 
             return $item;
         });
 
-        $bestValue = $comparison->sortByDesc(fn ($i) => $i['rating']['value_score'] * 1000 - $i['price'] / max($cheapest, 1))->first();
-        $lowestPrice = $comparison->sortBy('price')->first();
+        $groups = $comparison->whereNotNull('basis_key')->groupBy('basis_key')->filter(fn ($group) => $group->count() >= 2);
+        $rankedKey = $groups->sortByDesc(fn ($group) => $group->count())->keys()->first();
+        $ranked = $rankedKey !== null ? $groups[$rankedKey] : collect();
+
+        $cheapestUnit = $ranked->min('unit_price');
+        $comparison = $comparison->map(function (array $item) use ($rankedKey, $ranked, $comparison, $cheapestUnit) {
+            $item['comparable'] = $rankedKey !== null && $item['basis_key'] === $rankedKey;
+            $item['comparison_note'] = match (true) {
+                $item['comparable'] => null,
+                $item['basis_key'] === null => 'Unit "'.($item['unit'] ?: '—').'" cannot be converted, so it is not ranked.',
+                $rankedKey === null => 'No other offer has the same unit type, currency and tax basis.',
+                default => self::basisDifference($item['basis_key'], $rankedKey),
+            };
+            $item['variance_percent'] = $item['comparable'] && $cheapestUnit > 0
+                ? round((($item['unit_price'] - $cheapestUnit) / $cheapestUnit) * 100, 2)
+                : null;
+            unset($item['basis_key']);
+
+            return $item;
+        });
+
+        $rankedItems = $comparison->where('comparable', true);
+        $lowestPrice = $rankedItems->sortBy('unit_price')->first();
+        $bestValue = $rankedItems->sortByDesc(fn ($i) => $i['rating']['value_score'] * 1000 - $i['unit_price'] / max($cheapestUnit ?: 1, 0.0001))->first();
         $bestRated = $comparison->sortByDesc(fn ($i) => $i['rating']['overall'])->first();
 
         $comparison = $comparison->map(function (array $item) use ($bestValue, $lowestPrice, $bestRated) {
-            if ($item['id'] === $lowestPrice['id']) {
+            if ($lowestPrice && $item['id'] === $lowestPrice['id']) {
                 $item['badges'][] = 'Lowest Price';
             }
-            if ($item['id'] === $bestValue['id']) {
+            if ($bestValue && $item['id'] === $bestValue['id']) {
                 $item['badges'][] = 'Best Value';
             }
             if ($item['id'] === $bestRated['id']) {
@@ -225,23 +263,48 @@ class HardwarePriceController extends Controller
             }
 
             return $item;
-        })->sortBy('price')->values();
+        })->sortBy(fn ($i) => [$i['comparable'] ? 0 : 1, $i['unit_price'] ?? $i['price']])->values();
+
+        [$family, $currency, $tax] = $rankedKey !== null ? explode('|', $rankedKey) : [null, null, null];
 
         return response()->json([
             'success' => true,
             'data' => [
                 'items' => $comparison,
                 'summary' => [
-                    'best_value' => $bestValue['id'],
-                    'lowest_price' => $lowestPrice['id'],
+                    'comparable' => $rankedKey !== null,
+                    'basis' => $rankedKey !== null ? [
+                        'unit' => $lowestPrice['base_unit'],
+                        'currency' => $currency,
+                        'tax' => $tax,
+                        'description' => sprintf('Price per %s in %s, %s', $lowestPrice['base_unit'], $currency, ['incl' => 'tax included', 'excl' => 'tax excluded', 'unknown' => 'tax basis not stated'][$tax]),
+                    ] : null,
+                    'excluded' => $comparison->where('comparable', false)->count(),
+                    'best_value' => $bestValue['id'] ?? null,
+                    'lowest_price' => $lowestPrice['id'] ?? null,
                     'best_rated' => $bestRated['id'],
-                    'lowest' => $lowestPrice['price'],
-                    'highest' => $comparison->max('price'),
-                    'saving' => round($comparison->max('price') - $lowestPrice['price'], 2),
-                    'currency' => $lowestPrice['currency'],
+                    'lowest' => $lowestPrice['price'] ?? null,
+                    'highest' => $rankedItems->max('price'),
+                    'lowest_unit_price' => $lowestPrice['unit_price'] ?? null,
+                    'highest_unit_price' => $rankedItems->max('unit_price'),
+                    'saving' => $lowestPrice ? round(($rankedItems->max('unit_price') - $lowestPrice['unit_price']), 4) : null,
+                    'currency' => $currency,
                 ],
             ],
         ]);
+    }
+
+    /** Why an offer is outside the ranked group, in plain words. */
+    private static function basisDifference(string $key, string $rankedKey): string
+    {
+        [$family, $currency, $tax] = explode('|', $key);
+        [$rankedFamily, $rankedCurrency, $rankedTax] = explode('|', $rankedKey);
+
+        return match (true) {
+            $family !== $rankedFamily => 'Different unit type ('.$family.' vs '.$rankedFamily.'), so it is not ranked.',
+            $currency !== $rankedCurrency => 'Different currency ('.$currency.' vs '.$rankedCurrency.') and no exchange rate is set, so it is not ranked.',
+            default => 'Different tax basis ('.$tax.' vs '.$rankedTax.'), so it is not ranked.',
+        };
     }
 
     public function recommendations(Request $request, bool $exportAll = false): JsonResponse
@@ -340,7 +403,7 @@ class HardwarePriceController extends Controller
         if ($boqItem->status === 'approved') {
             return response()->json([
                 'success' => false,
-                'message' => 'This item is approved, so its rate cannot be changed.',
+                'message' => 'This item is approved, so its rate cannot be changed. Create a BOQ revision to change it.',
             ], 422);
         }
 

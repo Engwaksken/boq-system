@@ -93,7 +93,12 @@
                 @endforelse
             </x-ui.card>
 
+            <div id="follow-ups" class="scroll-mt-20"></div>
             <livewire:projects.follow-ups :project="$project" :key="'follow-ups-'.$project->id" />
+
+            <livewire:comments :project="$project" :key="'comments-'.$project->id" />
+
+            <livewire:projects.activity :project="$project" lazy :key="'activity-'.$project->id" />
         </div>
 
         <div class="flex min-w-0 flex-col gap-5">

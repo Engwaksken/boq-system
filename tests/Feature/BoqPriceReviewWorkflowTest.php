@@ -168,8 +168,12 @@ class BoqPriceReviewWorkflowTest extends TestCase
         $this->assertSame('200.00', $pending->fresh()->amount);
         $this->assertSame('under_review', $boq->fresh()->status);
 
+        // A manual rate that differs from the suggestion needs a reason.
         $component
             ->set('manualRate', '60')
+            ->call('reviewItem', $pending->id)
+            ->assertHasErrors('reviewNotes')
+            ->set('reviewNotes', 'Quoted by site supplier')
             ->call('reviewItem', $pending->id)
             ->call('approveAllReviewed')
             ->assertHasNoErrors();

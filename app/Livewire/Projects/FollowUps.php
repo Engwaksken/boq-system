@@ -23,6 +23,10 @@ class FollowUps extends Component
 
     public bool $showForm = false;
 
+    /** Follow-up being edited (reassigned / rescheduled); null when adding. */
+    #[Locked]
+    public ?int $editingId = null;
+
     public bool $showDone = false;
 
     public array $form = ['title' => '', 'notes' => '', 'assigned_to' => '', 'due_date' => '', 'boq_id' => ''];
@@ -62,15 +66,35 @@ class FollowUps extends Component
     public function openForm(): void
     {
         abort_unless($this->canManage(), 403);
+        $this->editingId = null;
         $this->form = ['title' => '', 'notes' => '', 'assigned_to' => (string) auth()->id(), 'due_date' => '', 'boq_id' => ''];
+        $this->resetValidation();
+        $this->showForm = true;
+    }
+
+    /** Edit an open follow-up: hand it over to someone else or change its due date. */
+    public function editFollowUp(int $id): void
+    {
+        $followUp = $this->project()->followUps()->findOrFail($id);
+        abort_unless($this->canManage() || auth()->id() === $followUp->created_by, 403);
+
+        $this->editingId = $followUp->id;
+        $this->form = [
+            'title' => $followUp->title,
+            'notes' => (string) $followUp->notes,
+            'assigned_to' => (string) $followUp->assigned_to,
+            'due_date' => $followUp->due_date?->toDateString() ?? '',
+            'boq_id' => (string) ($followUp->boq_id ?? ''),
+        ];
         $this->resetValidation();
         $this->showForm = true;
     }
 
     public function save(NotificationDispatcher $dispatcher): void
     {
-        abort_unless($this->canManage(), 403);
         $project = $this->project();
+        $existing = $this->editingId ? $project->followUps()->findOrFail($this->editingId) : null;
+        abort_unless($this->canManage() || ($existing && auth()->id() === $existing->created_by), 403);
         $assignable = $this->assignableUsers($project)->pluck('id')->all();
 
         $data = $this->validate([
@@ -84,6 +108,27 @@ class FollowUps extends Component
         ])['form'];
 
         $user = auth()->user();
+
+        if ($existing) {
+            $previousAssignee = $existing->assigned_to;
+            $existing->update([
+                'boq_id' => $data['boq_id'] ?: null,
+                'title' => trim($data['title']),
+                'notes' => filled($data['notes']) ? trim($data['notes']) : null,
+                'assigned_to' => (int) $data['assigned_to'],
+                'due_date' => $data['due_date'] ?: null,
+            ]);
+
+            if ($existing->assigned_to !== $previousAssignee && $existing->assigned_to !== $user->id) {
+                $this->notifyAssignee($dispatcher, $existing, $project, "follow-up-reassigned-{$existing->id}-{$existing->assigned_to}");
+            }
+
+            $this->showForm = false;
+            $this->editingId = null;
+
+            return;
+        }
+
         $followUp = FollowUp::create([
             'organisation_id' => $project->organisation_id,
             'project_id' => $project->id,
@@ -97,20 +142,30 @@ class FollowUps extends Component
         ]);
 
         if ($followUp->assigned_to !== $user->id) {
-            $dispatcher->notify(
-                user: $followUp->assignee,
-                category: 'deadlines',
-                type: 'project',
-                title: __('New follow-up: :title', ['title' => $followUp->title]),
-                message: __(':name assigned you a follow-up on ":project".', ['name' => $user->name, 'project' => $project->name])
-                    .($followUp->due_date ? ' '.__('Due :date.', ['date' => $followUp->due_date->toDateString()]) : ''),
-                data: ['project_id' => $project->id, 'follow_up_id' => $followUp->id],
-                url: route('projects.show', $project).'#follow-ups',
-                dedupeKey: "follow-up-assigned-{$followUp->id}",
-            );
+            $this->notifyAssignee($dispatcher, $followUp, $project, "follow-up-assigned-{$followUp->id}");
         }
 
         $this->showForm = false;
+    }
+
+    private function notifyAssignee(NotificationDispatcher $dispatcher, FollowUp $followUp, Project $project, string $dedupeKey): void
+    {
+        $followUp->loadMissing('assignee');
+        if (! $followUp->assignee) {
+            return;
+        }
+
+        $dispatcher->notify(
+            user: $followUp->assignee,
+            category: 'deadlines',
+            type: 'project',
+            title: __('New follow-up: :title', ['title' => $followUp->title]),
+            message: __(':name assigned you a follow-up on ":project".', ['name' => auth()->user()->name, 'project' => $project->name])
+                .($followUp->due_date ? ' '.__('Due :date.', ['date' => $followUp->due_date->toDateString()]) : ''),
+            data: ['project_id' => $project->id, 'follow_up_id' => $followUp->id],
+            url: route('projects.show', $project).'#follow-ups',
+            dedupeKey: $dedupeKey,
+        );
     }
 
     public function toggleDone(int $id): void

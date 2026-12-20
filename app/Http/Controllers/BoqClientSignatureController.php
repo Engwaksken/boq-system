@@ -32,6 +32,7 @@ class BoqClientSignatureController extends Controller
         }
 
         $boq = $link->boq;
+        app(\App\Services\ClientActivityNotifier::class)->signingPageOpened($boq, (int) $link->id);
 
         return response()->view('signatures.client-sign', [
             'boq' => $boq,

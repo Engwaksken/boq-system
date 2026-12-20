@@ -9,8 +9,8 @@
     th { background: #f1f5f9; text-align: left; }
     .meta { color: #64748b; margin-bottom: 15px; }
 </style></head><body>
-<h1>{{ __('Filtered data export') }}</h1>
-<p class="meta">{{ config('app.name') }} · {{ $generatedAt->format('Y-m-d H:i:s') }} · {{ __('All matching records') }}</p>
+<h1>{{ $meta['title'] ?? __('Filtered data export') }}</h1>
+<p class="meta">{{ $meta['company'] ?? config('app.name') }}<br>{!! collect(\App\Services\TableExportService::metaLines($meta ?? [], $generatedAt))->map(fn ($line) => e($line))->implode('<br>') !!}</p>
 @foreach($sections as $section)
     <h2>{{ $section['title'] }} ({{ count($section['rows']) }})</h2>
     <table><thead><tr>@foreach($section['columns'] as $label)<th>{{ __($label) }}</th>@endforeach</tr></thead><tbody>

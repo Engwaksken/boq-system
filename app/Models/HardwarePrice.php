@@ -17,10 +17,16 @@ class HardwarePrice extends Model
 
     public const TYPE_FACTORY = 'factory';
 
+    /** Review of AI-collected prices: pending ones are not used for automatic BOQ pricing. */
+    public const REVIEW_VERIFIED = 'verified';
+
+    public const REVIEW_PENDING = 'pending';
+
     protected $fillable = [
         'organisation_id',
         'hardware_category_id',
         'item_name',
+        'material_code',
         'brand',
         'category',
         'price_type',
@@ -35,8 +41,14 @@ class HardwarePrice extends Model
         'source_url',
         'source_reference',
         'fetched_at',
+        'valid_until',
+        'tax_inclusive',
+        'delivery_terms',
         'last_verified_at',
         'is_active',
+        'review_status',
+        'reviewed_by',
+        'reviewed_at',
         'ai_metadata',
     ];
 
@@ -48,6 +60,9 @@ class HardwarePrice extends Model
         'price_changed_at' => 'datetime',
         'fetched_at' => 'datetime',
         'last_verified_at' => 'datetime',
+        'valid_until' => 'date',
+        'tax_inclusive' => 'boolean',
+        'reviewed_at' => 'datetime',
         'is_active' => 'boolean',
         'ai_metadata' => 'array',
     ];
@@ -207,6 +222,51 @@ class HardwarePrice extends Model
             ->latest(
                 'recorded_at'
             );
+    }
+
+    /** Active prices a person has accepted: the only ones used to price BOQ items automatically. */
+    public function scopeUsableForPricing($query)
+    {
+        return $query->where('is_active', true)->where('review_status', self::REVIEW_VERIFIED);
+    }
+
+    /**
+     * Past its validity date, or not updated for config('boqs.price_stale_days') days.
+     */
+    public function isStale(): bool
+    {
+        if ($this->valid_until !== null) {
+            return $this->valid_until->isBefore(today());
+        }
+
+        $date = $this->last_verified_at ?? $this->fetched_at;
+
+        return $date === null || $date->lt(now()->subDays((int) config('boqs.price_stale_days', 90)));
+    }
+
+    /** Details a buyer needs that this price does not record. @return list<string> */
+    public function missingDetails(): array
+    {
+        return array_keys(array_filter([
+            'supplier' => blank($this->supplier),
+            'location' => blank($this->location),
+            'unit' => blank($this->unit),
+            'quote date' => $this->fetched_at === null,
+            'validity' => $this->valid_until === null,
+            'tax basis' => $this->tax_inclusive === null,
+            'delivery terms' => blank($this->delivery_terms),
+        ]));
+    }
+
+    /** AI confidence (0–100) when the price was collected by the scanner, else null. */
+    public function aiConfidencePercent(): ?int
+    {
+        $confidence = $this->ai_metadata['confidence'] ?? null;
+        if (! is_numeric($confidence)) {
+            return null;
+        }
+
+        return (int) round((float) $confidence <= 1 ? (float) $confidence * 100 : (float) $confidence);
     }
 
     public function scopeActive($query)

@@ -8,6 +8,15 @@
         $isProcessing = $this->isProcessing;
         $pricingLocation = $boq->project?->location ?: $boq->project?->district ?: $boq->project?->country;
         $rate = fn ($value) => $value !== null ? \App\Support\Format::number((float) $value, 2) : '—';
+        // A number as it is edited in the table: the user's format, without trailing zeros.
+        $editNumber = function ($value, int $maxDecimals = 4): string {
+            if ($value === null || $value === '') {
+                return '';
+            }
+            $fraction = rtrim(\Illuminate\Support\Str::after(number_format((float) $value, $maxDecimals, '.', ''), '.'), '0');
+
+            return \App\Support\Format::number((float) $value, strlen($fraction));
+        };
         $statFilters = [
             ['key' => 'all', 'label' => __('Total Items'), 'value' => $itemStats['total'], 'icon' => 'fa-list', 'color' => 'green'],
             ['key' => 'matched', 'label' => __('Matched'), 'value' => $itemStats['matched'], 'icon' => 'fa-link', 'color' => 'blue'],
@@ -63,6 +72,12 @@
                 </div>
             @endif
 
+            @can('update', $boq)
+                @if(empty($boq->metadata['superseded_by']) && Auth::user()->hasPermission('boq.edit'))
+                    <x-ui.button variant="secondary" icon="fa-code-branch" wire:click="openRevision" :title="__('Copy this BOQ into a new version for changes; this version stays as approved')">{{ __('Create revision') }}</x-ui.button>
+                @endif
+            @endcan
+
             @can('delete', $boq)
                 <button
                     type="button"
@@ -113,6 +128,38 @@
     @endforeach
 
     <x-ui.flash :keys="['status', 'message']" :types="['message' => 'warning']" />
+
+    {{-- Linked supplier prices moved since these items were priced. --}}
+    @if($priceImpact['count'] > 0)
+        <x-ui.alert type="warning" :title="trans_choice(':count item still uses an old supplier price|:count items still use an old supplier price', $priceImpact['count'], ['count' => \App\Support\Format::number($priceImpact['count'], 0)])">
+            {{ __('Moving them to the current prices would change this BOQ by :amount (:up up, :down down).', [
+                'amount' => ($priceImpact['impact'] > 0 ? '+' : '').\App\Support\Format::money($priceImpact['impact'], $boq->currency),
+                'up' => $priceImpact['up'], 'down' => $priceImpact['down'],
+            ]) }}
+            <span class="mt-2 flex flex-wrap gap-2">
+                <button type="button" wire:click="$set('itemStatus', 'price-changed')" class="boq-btn-ghost boq-btn-sm">
+                    <i class="fas fa-filter" aria-hidden="true"></i> {{ __('Show these items') }}
+                </button>
+                @if($canEdit)
+                    <button type="button" wire:click="openPriceRefresh" class="boq-btn-secondary boq-btn-sm">
+                        <i class="fas fa-arrows-rotate" aria-hidden="true"></i> {{ __('Update to current prices') }}
+                    </button>
+                @endif
+            </span>
+        </x-ui.alert>
+    @endif
+
+    @if(! empty($boq->metadata['superseded_by']))
+        <x-ui.alert type="warning" :title="__('A newer version exists')">
+            {{ __('This version is kept as it was approved. Make changes in the latest revision.') }}
+            <a href="{{ route('boqs.show', $boq->metadata['superseded_by']) }}" class="boq-table-link">{{ __('Open the latest revision') }}</a>
+        </x-ui.alert>
+    @elseif(! empty($boq->metadata['revision_of']))
+        <x-ui.alert type="info" :title="__('Revision :version', ['version' => $boq->version])">
+            {{ __('Reason: :reason', ['reason' => $boq->metadata['revision_reason'] ?? '—']) }}
+            · <a href="{{ route('boqs.show', $boq->metadata['revision_of']) }}" class="boq-table-link">{{ __('Open the previous version') }}</a>
+        </x-ui.alert>
+    @endif
 
     @if($isProcessing && $processingBatch && $processingBatch->status === 'queued' && $processingBatch->created_at?->lt(now()->subMinutes(2)))
         <x-ui.alert type="warning">
@@ -185,6 +232,7 @@
         <x-ui.tab @click="boqTab = 'items'" :active="false" icon="fa-list-check" x-bind:class="boqTab === 'items' ? 'is-active' : ''" x-bind:aria-pressed="boqTab === 'items' ? 'true' : 'false'">{{ __('Items & pricing') }}</x-ui.tab>
         <x-ui.tab @click="boqTab = 'price-check'" :active="false" icon="fa-scale-unbalanced" x-bind:class="boqTab === 'price-check' ? 'is-active' : ''" x-bind:aria-pressed="boqTab === 'price-check' ? 'true' : 'false'">{{ __('Price check') }}</x-ui.tab>
         <x-ui.tab @click="boqTab = 'signatures'" :active="false" icon="fa-signature" x-bind:class="boqTab === 'signatures' ? 'is-active' : ''" x-bind:aria-pressed="boqTab === 'signatures' ? 'true' : 'false'">{{ __('Signatures') }}</x-ui.tab>
+        <x-ui.tab @click="boqTab = 'activity'" :active="false" icon="fa-clock-rotate-left" x-bind:class="boqTab === 'activity' ? 'is-active' : ''" x-bind:aria-pressed="boqTab === 'activity' ? 'true' : 'false'">{{ __('Activity') }}</x-ui.tab>
     </x-ui.tabs>
 
     <div x-show="boqTab === 'details'" x-cloak class="space-y-4">
@@ -295,6 +343,7 @@
                     <option value="matched">{{ __('Matched') }}</option>
                     <option value="unmatched">{{ __('Unmatched') }}</option>
                     <option value="unpriced">{{ __('No suggested price') }}</option>
+                    <option value="price-changed">{{ __('Supplier price changed') }}</option>
                     <option value="pending">{{ __('Pending') }}</option>
                     <option value="reviewed">{{ __('Reviewed') }}</option>
                     <option value="approved">{{ __('Approved') }}</option>
@@ -355,6 +404,12 @@
                 </x-bulk-bar>
             @endif
 
+            @if($canEdit && $items->isNotEmpty())
+                <p class="mb-2 text-xs text-slate-500">
+                    <i class="fas fa-keyboard" aria-hidden="true"></i>
+                    {{ __('Click a code, description, unit, quantity or reviewed rate to edit it. Enter saves and moves down, Tab moves right, Esc cancels. Approved items are locked.') }}
+                </p>
+            @endif
             <x-ui.table>
                 <thead>
                     <tr>
@@ -381,15 +436,24 @@
                             @if($canEdit)
                                 <td class="boq-check-col"><x-select-row :id="$item->id" /></td>
                             @endif
-                            <td class="whitespace-nowrap"><span class="boq-code">{{ $item->item_code ?: '—' }}</span></td>
+                            @php
+                                $inline = $canEdit && $item->status !== 'approved';
+                            @endphp
+                            <x-boq.inline-cell :item="$item" field="item_code" :value="(string) $item->item_code" :editable="$inline" :label="__('Item Code')" class="whitespace-nowrap">
+                                <span class="boq-code">{{ $item->item_code ?: '—' }}</span>
+                            </x-boq.inline-cell>
 
-                            <td class="min-w-[13rem] max-w-[22rem]">
+                            <x-boq.inline-cell :item="$item" field="description" :value="(string) $item->description" :editable="$inline" multiline :label="__('Description')" class="min-w-[13rem] max-w-[22rem]">
                                 <span class="block text-slate-800">{{ $item->description }}</span>
-                            </td>
+                            </x-boq.inline-cell>
 
-                            <td class="whitespace-nowrap">{{ $item->unit ?: '—' }}</td>
+                            <x-boq.inline-cell :item="$item" field="unit" :value="(string) $item->unit" :editable="$inline" :label="__('Unit')" class="whitespace-nowrap">
+                                {{ $item->unit ?: '—' }}
+                            </x-boq.inline-cell>
 
-                            <td class="is-numeric">{{ \App\Support\Format::number((float) $item->quantity, 2) }}</td>
+                            <x-boq.inline-cell :item="$item" field="quantity" :value="$editNumber($item->quantity)" :editable="$inline" numeric :label="__('Qty')">
+                                {{ \App\Support\Format::number((float) $item->quantity, 2) }}
+                            </x-boq.inline-cell>
 
                             <td class="is-numeric">{{ $rate($item->original_rate) }}</td>
 
@@ -437,7 +501,9 @@
                                 @endif
                             </td>
 
-                            <td class="is-numeric">{{ $rate($item->reviewed_rate) }}</td>
+                            <x-boq.inline-cell :item="$item" field="reviewed_rate" :value="$editNumber($item->reviewed_rate ?? $item->ai_suggested_rate, 2)" :editable="$inline" numeric :label="__('Reviewed')">
+                                {{ $rate($item->reviewed_rate) }}
+                            </x-boq.inline-cell>
 
                             <td class="is-numeric">{{ $rate($item->approved_rate) }}</td>
 
@@ -614,12 +680,45 @@
                         </div>
                         <div class="grid gap-4 sm:grid-cols-2">
                             <x-ui.field :label="__('Reviewed Rate')" for="manual-rate-{{ $reviewItem->id }}" error="manualRate" required>
-                                <input placeholder="0.00" id="manual-rate-{{ $reviewItem->id }}" wire:model="manualRate" type="number" min="0" step="0.01" inputmode="decimal" class="boq-field @error('manualRate') has-error @enderror">
+                                <input placeholder="0.00" id="manual-rate-{{ $reviewItem->id }}" wire:model.live.debounce.400ms="manualRate" type="number" min="0" step="0.01" inputmode="decimal" class="boq-field @error('manualRate') has-error @enderror">
                             </x-ui.field>
-                            <x-ui.field :label="__('Review Notes')" for="review-notes-{{ $reviewItem->id }}" error="reviewNotes">
+                            <x-ui.field :label="__('Review Notes')" for="review-notes-{{ $reviewItem->id }}" error="reviewNotes" :hint="__('Required when your rate differs from the suggested price.')">
                                 <input id="review-notes-{{ $reviewItem->id }}" wire:model="reviewNotes" type="text" maxlength="2000" class="boq-field" placeholder="{{ __('Reason or supporting context') }}">
                             </x-ui.field>
                         </div>
+
+                        @if($reviewImpact)
+                            <div class="rounded-xl border border-slate-200 p-4" aria-live="polite">
+                                <h4 class="text-sm font-semibold text-slate-900">{{ __('Impact on totals') }}</h4>
+                                <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+                                    <div><dt class="text-slate-500">{{ __('Line total') }}</dt>
+                                        <dd class="font-semibold tabular-nums">
+                                            <x-money :amount="$reviewImpact['line_current']" :currency="$boq->currency" />
+                                            @if($reviewImpact['line_new'] !== null && abs($reviewImpact['line_new'] - $reviewImpact['line_current']) >= 0.005)
+                                                → <x-money :amount="$reviewImpact['line_new']" :currency="$boq->currency" />
+                                            @endif
+                                        </dd></div>
+                                    <div><dt class="text-slate-500">{{ __('BOQ total') }}</dt>
+                                        <dd class="font-semibold tabular-nums">
+                                            <x-money :amount="$reviewImpact['boq_current']" :currency="$boq->currency" />
+                                            @if($reviewImpact['boq_new'] !== null && abs($reviewImpact['boq_new'] - $reviewImpact['boq_current']) >= 0.005)
+                                                → <x-money :amount="$reviewImpact['boq_new']" :currency="$boq->currency" />
+                                                <span class="text-xs {{ $reviewImpact['boq_new'] > $reviewImpact['boq_current'] ? 'text-red-600' : 'text-emerald-700' }}">({{ $reviewImpact['boq_new'] > $reviewImpact['boq_current'] ? '+' : '' }}{{ \App\Support\Format::number($reviewImpact['boq_new'] - $reviewImpact['boq_current'], 2) }})</span>
+                                            @endif
+                                        </dd></div>
+                                </dl>
+                            </div>
+                        @endif
+
+                        @if($showClarify)
+                            <x-ui.field :label="__('Question for the BOQ owner')" for="clarify-{{ $reviewItem->id }}" error="clarifyReason" :hint="__('Adds a follow-up on the project, due in 3 days.')" required>
+                                <textarea id="clarify-{{ $reviewItem->id }}" wire:model="clarifyReason" rows="2" maxlength="2000" class="boq-field boq-textarea @error('clarifyReason') has-error @enderror" placeholder="{{ __('e.g. Is this rate for supply only or supply and fix?') }}"></textarea>
+                            </x-ui.field>
+                            <div class="flex gap-2">
+                                <x-ui.button variant="secondary" wire:click="$set('showClarify', false)">{{ __('Cancel') }}</x-ui.button>
+                                <x-ui.button icon="fa-circle-question" wire:click="requestClarification({{ $reviewItem->id }})" loading="requestClarification">{{ __('Send question') }}</x-ui.button>
+                            </div>
+                        @endif
                     </div>
                     <aside class="rounded-xl border border-slate-200 bg-slate-50 p-4" aria-label="{{ __('Rate reference') }}">
                         <h4 class="text-sm font-semibold text-slate-900">{{ __('Rate reference') }}</h4>
@@ -627,10 +726,27 @@
                             <div class="flex justify-between gap-3"><dt class="text-slate-500">{{ __('Suggested') }}</dt><dd class="font-semibold">{{ $rate($reviewItem->ai_suggested_rate) }}</dd></div>
                             <div class="flex justify-between gap-3"><dt class="text-slate-500">{{ __('Original') }}</dt><dd class="font-semibold">{{ $rate($reviewItem->original_rate) }}</dd></div>
                             <div class="flex justify-between gap-3"><dt class="text-slate-500">{{ __('Location') }}</dt><dd class="text-right">{{ $reviewItem->location ?: $pricingLocation ?: '—' }}</dd></div>
+                            <div class="flex justify-between gap-3"><dt class="text-slate-500">{{ __('Source') }}</dt>
+                                <dd class="text-right [overflow-wrap:anywhere]">
+                                    @if($reviewItem->hardwarePrice)
+                                        <a href="{{ route('hardware-prices.show', $reviewItem->hardware_price_id) }}" class="boq-table-link">{{ $reviewItem->hardwarePrice->supplier ?: $reviewItem->hardwarePrice->item_name }}</a>
+                                        @if($reviewItem->hardwarePrice->fetched_at)<span class="block text-xs text-slate-500">{{ \App\Support\Format::date($reviewItem->hardwarePrice->fetched_at) }}</span>@endif
+                                    @elseif($reviewItem->pricing_source)
+                                        {{ \Illuminate\Support\Str::of($reviewItem->pricing_source)->before(':')->replace('_', ' ')->title() }}
+                                    @else
+                                        —
+                                    @endif
+                                </dd></div>
+                            @if($reviewItem->ai_confidence !== null)
+                                <div class="flex justify-between gap-3"><dt class="text-slate-500">{{ __('AI confidence') }}</dt><dd>{{ \App\Support\Format::number((float) $reviewItem->ai_confidence * ((float) $reviewItem->ai_confidence <= 1 ? 100 : 1), 0) }}%</dd></div>
+                            @endif
                         </dl>
-                        @if($reviewItem->ai_suggested_rate !== null)
+                        @if($reviewItem->ai_suggested_rate !== null && (float) $reviewItem->ai_suggested_rate > 0)
                             <x-ui.button class="mt-4 w-full" variant="secondary" wire:click="reviewUsingSuggested({{ $reviewItem->id }})">{{ __('Use Suggested') }}</x-ui.button>
                         @endif
+                        @unless($showClarify)
+                            <x-ui.button class="mt-2 w-full" variant="secondary" icon="fa-circle-question" wire:click="$set('showClarify', true)">{{ __('Request clarification') }}</x-ui.button>
+                        @endunless
                     </aside>
                 </div>
                 <x-slot:footer>
@@ -648,6 +764,16 @@
 
     <div x-show="boqTab === 'signatures'" x-cloak>
         <livewire:boqs.signatures :boq="$boq" wire:key="boq-signatures-{{ $boq->id }}" />
+    </div>
+
+    <div x-show="boqTab === 'activity'" x-cloak>
+        {{-- Lazy: only queried once the tab is opened. --}}
+        <div class="grid gap-5 xl:grid-cols-2">
+            @if($boq->project && $boq->project->isAccessibleTo(Auth::user()))
+                <livewire:comments :project="$boq->project" :boq="$boq" wire:key="boq-comments-{{ $boq->id }}" />
+            @endif
+            <livewire:boqs.activity :boq="$boq" lazy wire:key="boq-activity-{{ $boq->id }}" />
+        </div>
     </div>
     </div>
 
@@ -721,6 +847,33 @@
                 <x-ui.button type="submit" icon="fa-check" loading="confirmEstimates" :disabled="$estimatePreview['changes'] === []">
                     {{ trans_choice('Apply :count change|Apply :count changes', count($estimatePreview['changes']), ['count' => count($estimatePreview['changes'])]) }}
                 </x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
+
+    @if($showPriceRefresh)
+        <x-ui.modal wire:key="boq-price-refresh" id="boq-price-refresh" :title="__('Update to current prices')" icon="fa-arrows-rotate" size="sm" close="closePriceRefresh" submit="refreshLinkedPrices">
+            <p class="text-sm text-slate-600">
+                {{ trans_choice(':count item will take its supplier\'s current price.|:count items will take their supplier\'s current price.', $priceImpact['count'], ['count' => $priceImpact['count']]) }}
+                {{ __('BOQ total change: :amount.', ['amount' => ($priceImpact['impact'] > 0 ? '+' : '').\App\Support\Format::money($priceImpact['impact'], $boq->currency)]) }}
+            </p>
+            <p class="mt-2 text-sm text-slate-600">{{ __('Updated items go back to Pending so the new rates are reviewed. Approved items are never changed.') }}</p>
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="closePriceRefresh">{{ __('Cancel') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-arrows-rotate" loading="refreshLinkedPrices">{{ __('Update prices') }}</x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
+
+    @if($showRevision)
+        <x-ui.modal wire:key="boq-revision" id="boq-revision" :title="__('Create revision')" :subtitle="__('Version :version will be created from this BOQ.', ['version' => \App\Services\BoqRevisionService::nextVersion((string) $boq->version)])" icon="fa-code-branch" size="sm" close="$set('showRevision', false)" submit="createRevision">
+            <p class="mb-3 text-sm text-slate-600">{{ __('All sections, items and rates are copied. Approved rates become reviewed rates in the new version and need approval again. This version is not changed.') }}</p>
+            <x-ui.field :label="__('Reason for the revision')" for="revision-reason" error="revisionReason" required>
+                <textarea id="revision-reason" wire:model="revisionReason" rows="3" maxlength="1000" required class="boq-field boq-textarea @error('revisionReason') has-error @enderror" placeholder="{{ __('e.g. Client added a second floor') }}"></textarea>
+            </x-ui.field>
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="$set('showRevision', false)">{{ __('Cancel') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-code-branch" loading="createRevision">{{ __('Create revision') }}</x-ui.button>
             </x-slot:footer>
         </x-ui.modal>
     @endif

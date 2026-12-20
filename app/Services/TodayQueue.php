@@ -33,7 +33,32 @@ class TodayQueue
     private const EXAMPLES = 3;
 
     /** Every entry key, for validating dismiss/defer requests. */
-    public const KEYS = ['overdue', 'due-soon', 'draft-no-boq', 'no-date', 'pending', 'unmatched', 'unpriced', 'price-changes', 'follow-ups'];
+    public const KEYS = ['overdue', 'due-soon', 'draft-no-boq', 'no-date', 'pending', 'unmatched', 'unpriced', 'price-changes', 'follow-ups', 'price-impact', 'awaiting-approval', 'over-budget'];
+
+    /**
+     * What each role looks at first. Within a severity, entries in the user's focus
+     * come before the rest, so a quantity surveyor sees review work first and a
+     * finance officer sees budgets first, from the same underlying data.
+     *
+     * @var array<string, list<string>>
+     */
+    public const ROLE_FOCUS = [
+        'project-manager' => ['overdue', 'follow-ups', 'awaiting-approval', 'due-soon', 'over-budget'],
+        'quantity-surveyor' => ['pending', 'price-impact', 'unpriced', 'unmatched'],
+        'procurement-officer' => ['price-impact', 'price-changes', 'unmatched', 'unpriced'],
+        'finance' => ['over-budget', 'awaiting-approval'],
+        'site-engineer' => ['follow-ups', 'overdue', 'due-soon'],
+        'civil-engineer' => ['follow-ups', 'pending', 'overdue'],
+        'contractor' => ['follow-ups', 'due-soon'],
+        'consultant' => ['awaiting-approval', 'pending', 'follow-ups'],
+        'administrator' => ['awaiting-approval', 'over-budget', 'overdue', 'price-impact'],
+        'user' => ['awaiting-approval', 'over-budget', 'overdue', 'price-impact'],
+    ];
+
+    /** Most open projects checked for budget overruns per refresh (keeps the dashboard fast). */
+    private const BUDGET_PROJECT_LIMIT = 20;
+
+    private const BUDGET_CACHE_MINUTES = 10;
 
     /**
      * Entries the user has not dismissed or deferred.
@@ -73,6 +98,16 @@ class TodayQueue
                 __('Unmatched items'), __('These items are not linked to a material or supplier price.')));
             $entries->push($this->boqItems($user, 'unpriced', self::WARNING, 'fa-tag',
                 __('Items without a suggested price'), __('No rate has been found for these items yet.')));
+            $entries->push($this->priceImpact($user));
+
+            if ($user->hasPermission('boq.approve')) {
+                $entries->push($this->boqItems($user, 'reviewed', self::WARNING, 'fa-stamp',
+                    __('Waiting for your approval'), __('Reviewed rates are ready to approve.'), 'awaiting-approval'));
+            }
+        }
+
+        if ($canProjects && $user->hasPermission('reports.view')) {
+            $entries->push($this->overBudget($user));
         }
 
         if ($user->hasPermission('hardware-prices.view')) {
@@ -80,23 +115,48 @@ class TodayQueue
         }
 
         $snoozes = $user->todayQueueSnoozes()->get()->keyBy('entry_key');
+        $focus = array_flip($this->focusFor($user));
 
         return $entries
             ->filter(fn (?array $entry) => $entry !== null && $entry['count'] > 0)
-            ->map(function (array $entry) use ($snoozes) {
+            ->map(function (array $entry) use ($snoozes, $focus) {
                 $snooze = $snoozes->get($entry['key']);
                 if ($snooze && ! $snooze->hides($entry['count'])) {
                     $snooze->delete();
                     $snooze = null;
                 }
 
-                return $entry + ['snooze' => $snooze];
+                return $entry + ['snooze' => $snooze, 'focus' => isset($focus[$entry['key']])];
             })
             ->sortBy([
                 fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']],
+                fn ($a, $b) => ($focus[$a['key']] ?? PHP_INT_MAX) <=> ($focus[$b['key']] ?? PHP_INT_MAX),
                 fn ($a, $b) => $b['count'] <=> $a['count'],
             ])
             ->values();
+    }
+
+    /**
+     * The entry keys this user's roles look at first, in order (roles merged in the
+     * order they are listed in ROLE_FOCUS, duplicates dropped).
+     *
+     * @return list<string>
+     */
+    public function focusFor(User $user): array
+    {
+        $roles = $user->roles()->pluck('slug')->all();
+        if ($user->organisation_id === null || $roles === []) {
+            $roles[] = 'user';
+        }
+
+        $keys = [];
+        foreach (self::ROLE_FOCUS as $role => $roleKeys) {
+            if (in_array($role, $roles, true)) {
+                array_push($keys, ...$roleKeys);
+            }
+        }
+
+        return array_values(array_unique($keys));
     }
 
     /**
@@ -108,7 +168,10 @@ class TodayQueue
         $count = fn (string $key) => (int) ($entries->firstWhere('key', $key)['count'] ?? 0);
         $parts = array_filter([
             $count('overdue') ? trans_choice(':count project is overdue|:count projects are overdue', $count('overdue'), ['count' => $count('overdue')]) : null,
+            $count('over-budget') ? trans_choice(':count project is over budget|:count projects are over budget', $count('over-budget'), ['count' => $count('over-budget')]) : null,
+            $count('awaiting-approval') ? trans_choice(':count item is waiting for your approval|:count items are waiting for your approval', $count('awaiting-approval'), ['count' => $count('awaiting-approval')]) : null,
             $count('pending') ? trans_choice(':count item needs review|:count items need review', $count('pending'), ['count' => $count('pending')]) : null,
+            $count('price-impact') ? trans_choice(':count BOQ item uses an old supplier price|:count BOQ items use an old supplier price', $count('price-impact'), ['count' => $count('price-impact')]) : null,
             $count('price-changes') ? trans_choice(':count supplier price changed|:count supplier prices changed', $count('price-changes'), ['count' => $count('price-changes')]) : null,
             $count('due-soon') ? trans_choice(':count project deadline is approaching|:count project deadlines are approaching', $count('due-soon'), ['count' => $count('due-soon')]) : null,
         ]);
@@ -203,6 +266,7 @@ class TodayQueue
     private function projectEntry(string $key, string $severity, string $icon, string $title, string $reason, Builder $query, string $url): array
     {
         $count = (clone $query)->count();
+        $canEdit = auth()->user()?->hasPermission('projects.edit') ?? false;
         $records = $count === 0 ? [] : $query->with('user:id,name')->limit(self::EXAMPLES)
             ->get(['id', 'name', 'code', 'status', 'user_id', 'expected_completion_date'])
             ->map(fn (Project $project) => [
@@ -212,6 +276,10 @@ class TodayQueue
                 'owner' => $project->user?->name,
                 'due' => $project->expected_completion_date,
                 'count' => null,
+                // Quick action: fix the date or progress without leaving the flow.
+                'action' => $canEdit && in_array($key, ['overdue', 'due-soon', 'no-date'], true)
+                    ? ['label' => __('Update dates'), 'url' => route('projects.edit', $project)]
+                    : null,
             ])->all();
 
         return compact('key', 'severity', 'icon', 'count', 'title', 'reason', 'url', 'records');
@@ -221,11 +289,12 @@ class TodayQueue
      * Items in a given state across visible BOQs. "unmatched" (not linked to a price)
      * and "unpriced" (no suggested rate yet) are counted separately, as on the BOQ page.
      */
-    private function boqItems(User $user, string $state, string $severity, string $icon, string $title, string $reason): array
+    private function boqItems(User $user, string $state, string $severity, string $icon, string $title, string $reason, ?string $key = null): array
     {
         $items = BoqItem::query()->whereIn('boq_id', Boq::visibleTo($user)->select('boqs.id'));
         $items = match ($state) {
             'pending' => $items->where('status', 'pending'),
+            'reviewed' => $items->where('status', 'reviewed'),
             'unmatched' => $items->needsMatch(),
             'unpriced' => $items->needsPrice(),
         };
@@ -255,7 +324,97 @@ class TodayQueue
 
         $url = $records[0]['url'] ?? route('boqs.index');
 
-        return ['key' => $state] + compact('severity', 'icon', 'count', 'title', 'reason', 'url', 'records');
+        return ['key' => $key ?? $state] + compact('severity', 'icon', 'count', 'title', 'reason', 'url', 'records');
+    }
+
+    /** BOQ items still on an old supplier price, grouped by BOQ, with the total change. */
+    private function priceImpact(User $user): array
+    {
+        $impact = app(PriceImpact::class);
+        $stale = $impact->staleItems($user);
+        $summary = $impact->summary($stale);
+        $records = [];
+
+        if ($summary['count'] > 0) {
+            $perBoq = (clone $stale)->reorder()->toBase()
+                ->selectRaw('boq_items.boq_id, COUNT(*) as aggregate')
+                ->groupBy('boq_items.boq_id')->orderByDesc('aggregate')->limit(self::EXAMPLES)
+                ->pluck('aggregate', 'boq_id');
+            $boqs = Boq::with('owner:id,name')->whereIn('id', $perBoq->keys())->get(['id', 'name', 'code', 'owner_id'])->keyBy('id');
+
+            foreach ($perBoq as $boqId => $boqCount) {
+                if ($boq = $boqs->get($boqId)) {
+                    $records[] = [
+                        'label' => $boq->name,
+                        'sublabel' => $boq->code,
+                        'url' => route('boqs.show', ['boq' => $boq, 'status' => 'price-changed']),
+                        'owner' => $boq->owner?->name,
+                        'due' => null,
+                        'count' => (int) $boqCount,
+                    ];
+                }
+            }
+        }
+
+        return [
+            'key' => 'price-impact',
+            'severity' => self::WARNING,
+            'icon' => 'fa-arrows-rotate',
+            'count' => $summary['count'],
+            'title' => __('Supplier prices changed on your BOQs'),
+            'reason' => __('These items still use an old price (:up up, :down down). Open a BOQ and choose "Update to current prices".',
+                ['up' => $summary['up'], 'down' => $summary['down']]),
+            'url' => $records[0]['url'] ?? route('boqs.index'),
+            'records' => $records,
+        ];
+    }
+
+    /**
+     * Open projects where linked spending has passed the approved BOQ budget.
+     * Checks the most recently updated projects only, and keeps the result for a
+     * few minutes per user: budgets move slowly and the check costs several queries
+     * per project.
+     */
+    private function overBudget(User $user): array
+    {
+        $over = \Illuminate\Support\Facades\Cache::remember('today-over-budget:'.$user->id, now()->addMinutes(self::BUDGET_CACHE_MINUTES), function () use ($user) {
+            $accounting = app(ProjectAccountingService::class);
+
+            return $this->openProjects($user)->with('user:id,name')->latest('updated_at')
+                ->limit(self::BUDGET_PROJECT_LIMIT)->get()
+                ->map(fn (Project $project) => ['project' => $project, 'totals' => $accounting->breakdown($project)])
+                ->filter(fn (array $row) => $row['totals']['budget'] > 0 && $row['totals']['spent'] > $row['totals']['budget'])
+                ->map(fn (array $row) => [
+                    'id' => $row['project']->id,
+                    'name' => (string) $row['project']->name,
+                    'owner' => $row['project']->user?->name,
+                    'currency' => $row['totals']['currency'],
+                    'spent' => (float) $row['totals']['spent'],
+                    'budget' => (float) $row['totals']['budget'],
+                ])
+                ->values()->all();
+        });
+
+        return [
+            'key' => 'over-budget',
+            'severity' => self::BLOCKING,
+            'icon' => 'fa-sack-xmark',
+            'count' => count($over),
+            'title' => __('Projects over budget'),
+            'reason' => __('Recorded spending is more than the approved BOQ total.'),
+            'url' => route('reports.accounting'),
+            'records' => array_map(fn (array $row) => [
+                'label' => $row['name'],
+                'sublabel' => __(':spent of :budget', [
+                    'spent' => \App\Support\Format::money($row['spent'], $row['currency']),
+                    'budget' => \App\Support\Format::money($row['budget'], $row['currency']),
+                ]),
+                'url' => route('projects.show', $row['id']),
+                'owner' => $row['owner'],
+                'due' => null,
+                'count' => null,
+            ], array_slice($over, 0, self::EXAMPLES)),
+        ];
     }
 
     private function priceChanges(User $user): array

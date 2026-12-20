@@ -14,10 +14,114 @@
             <x-ui.button variant="secondary" icon="fa-scale-balanced" :href="route('hardware-prices.compare')">{{ __('Compare') }}</x-ui.button>
             <x-ui.button variant="secondary" icon="fa-lightbulb" :href="route('hardware-prices.recommendations')">{{ __('Recommendations') }}</x-ui.button>
             @if($canManage)
+                <x-ui.button variant="secondary" icon="fa-camera" wire:click="openImport('quote')" :title="__('Take or upload a photo of a supplier quotation; its prices are read for you to check')">{{ __('Quote photo') }}</x-ui.button>
+                <x-ui.button variant="secondary" icon="fa-file-import" wire:click="openImport">{{ __('Import CSV') }}</x-ui.button>
                 <x-ui.button icon="fa-plus" wire:click="createPrice">{{ __('Add Price') }}</x-ui.button>
             @endif
         </x-slot:actions>
     </x-ui.page-header>
+
+    @if($canManage && $showImport)
+        <x-ui.modal wire:key="price-import" id="price-import" :title="$importMode === 'quote' ? __('Prices from a quotation photo') : __('Import prices from CSV')" :subtitle="__('Nothing is saved until you confirm.')" :icon="$importMode === 'quote' ? 'fa-camera' : 'fa-file-import'" size="xl" close="$set('showImport', false)">
+            @if($importPreview === null && $importMode === 'quote')
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <x-ui.field :label="__('Quotation photo or PDF')" for="quote-file" error="quoteFile" :hint="__('Up to 10 MB. On a phone you can take the photo directly.')" class="sm:col-span-2">
+                        <input id="quote-file" type="file" wire:model="quoteFile" accept="image/*,.pdf" capture="environment" class="text-sm">
+                    </x-ui.field>
+                    <x-ui.field :label="__('Category')" for="quote-category" error="quoteCategory" required>
+                        <input id="quote-category" type="text" list="quote-categories" wire:model="quoteCategory" maxlength="100" class="boq-field" placeholder="{{ __('e.g. Cement') }}">
+                        <datalist id="quote-categories">
+                            @foreach($categoryOptions as $option)<option value="{{ $option }}"></option>@endforeach
+                        </datalist>
+                    </x-ui.field>
+                    <x-ui.field :label="__('Supplier')" for="quote-supplier" error="quoteSupplier" :hint="__('Leave empty to use the name on the quotation.')">
+                        <input id="quote-supplier" type="text" wire:model="quoteSupplier" maxlength="255" class="boq-field">
+                    </x-ui.field>
+                    <x-ui.field :label="__('Location')" for="quote-location" error="quoteLocation">
+                        <input id="quote-location" type="text" wire:model="quoteLocation" maxlength="255" class="boq-field" placeholder="{{ __('e.g. Kampala') }}">
+                    </x-ui.field>
+                </div>
+                <div class="mt-3 flex items-center gap-3">
+                    <x-ui.button icon="fa-wand-magic-sparkles" wire:click="previewQuote" loading="previewQuote,quoteFile">{{ __('Read prices') }}</x-ui.button>
+                    <span class="text-xs text-slate-500" wire:loading wire:target="previewQuote">{{ __('Reading the quotation… this can take up to a minute.') }}</span>
+                </div>
+                <p class="mt-3 text-xs text-slate-500">{{ __('Each priced line becomes a price you can check, untick or import. Totals, tax and subtotal lines are left out.') }}</p>
+            @elseif($importPreview === null)
+                <div class="flex flex-wrap items-end gap-3">
+                    <x-ui.field :label="__('CSV file')" for="price-import-file" error="csvFile" :hint="__('Up to 5 MB. Required columns: item_name, category, unit, price, currency, supplier.')">
+                        <input id="price-import-file" type="file" wire:model="csvFile" accept=".csv,.txt" class="text-sm">
+                    </x-ui.field>
+                    <x-ui.button icon="fa-magnifying-glass" wire:click="previewCsv" loading="previewCsv,csvFile">{{ __('Check file') }}</x-ui.button>
+                </div>
+                <p class="mt-3 text-sm text-slate-600">
+                    <button type="button" wire:click="downloadCsvTemplate" class="boq-link-button">{{ __('Download template') }}</button>
+                    · <button type="button" wire:click="downloadFieldGuide" class="boq-link-button">{{ __('Download field guide') }}</button>
+                </p>
+                <p class="mt-2 text-xs text-slate-500">{{ __('Rows match an existing price when the item, brand, category, type, unit, supplier and location are the same; those are updated instead of duplicated. Unchanged rows are skipped.') }}</p>
+            @else
+                <div class="mb-3 grid gap-2 text-sm sm:grid-cols-4">
+                    <div><span class="block text-lg font-semibold">{{ $importPreview['created'] }}</span>{{ __('new') }}</div>
+                    <div><span class="block text-lg font-semibold">{{ $importPreview['updated'] }}</span>{{ __('updates') }}</div>
+                    <div><span class="block text-lg font-semibold">{{ $importPreview['skipped'] }}</span>{{ __('unchanged, skipped') }}</div>
+                    <div><span class="block text-lg font-semibold {{ count($importPreview['errors']) ? 'text-red-600' : '' }}">{{ count($importPreview['errors']) }}</span>{{ __('with errors') }}</div>
+                </div>
+
+                @if($importMode === 'quote' && $quoteWarnings !== [])
+                    <x-ui.alert type="warning" :title="__('Check these before importing')">
+                        <ul class="list-disc ps-5 text-xs">
+                            @foreach(array_slice($quoteWarnings, 0, 10) as $warning)<li>{{ $warning }}</li>@endforeach
+                        </ul>
+                    </x-ui.alert>
+                @endif
+
+                @if($importPreview['errors'] !== [])
+                    <div class="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                        <p class="font-semibold">{{ __('Rows with errors are left out.') }}
+                            <button type="button" wire:click="downloadImportErrors" class="boq-link-button">{{ __('Download corrections file') }}</button></p>
+                        <ul class="mt-1 max-h-32 list-disc overflow-auto ps-5 text-xs">
+                            @foreach(array_slice($importPreview['errors'], 0, 50) as $error)
+                                <li>{{ __('Row :row', ['row' => $error['row']]) }}@if(! empty($error['column'])) ({{ $error['column'] }})@endif: {{ $error['message'] }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
+                @if($importPreview['rows'] !== [])
+                    <p class="mb-2 text-xs text-slate-500">{{ __('Untick any row you do not want to import.') }}</p>
+                    <div class="max-h-80 overflow-auto rounded-lg border border-slate-200">
+                        <x-ui.table compact>
+                            <thead><tr><th class="w-10"><span class="sr-only">{{ __('Import') }}</span></th><th>{{ __('Row') }}</th><th>{{ __('Item') }}</th><th>{{ __('Supplier') }}</th><th>{{ __('Action') }}</th><th class="text-right">{{ __('Current price') }}</th><th class="text-right">{{ __('New price') }}</th></tr></thead>
+                            <tbody>
+                                @foreach($importPreview['rows'] as $row)
+                                    <tr wire:key="import-row-{{ $row['row'] }}">
+                                        <td><input type="checkbox" class="boq-checkbox" aria-label="{{ __('Skip row :row', ['row' => $row['row']]) }}"
+                                            @checked(! in_array($row['row'], $skipRows))
+                                            wire:click="$set('skipRows', {{ json_encode(in_array($row['row'], $skipRows) ? array_values(array_diff($skipRows, [$row['row']])) : array_values(array_merge($skipRows, [$row['row']]))) }})"></td>
+                                        <td class="text-xs text-slate-500">{{ $row['row'] }}</td>
+                                        <td>{{ $row['item'] }}</td>
+                                        <td>{{ $row['supplier'] }}</td>
+                                        <td><x-ui.badge :color="$row['action'] === 'create' ? 'success' : 'info'">{{ $row['action'] === 'create' ? __('New') : __('Update') }}</x-ui.badge></td>
+                                        <td class="is-numeric text-slate-500">{{ $row['old_price'] !== null ? \App\Support\Format::number($row['old_price'], 2) : '—' }}</td>
+                                        <td class="is-numeric font-semibold">{{ $row['new_price'] !== null ? \App\Support\Format::number($row['new_price'], 2) : '—' }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </x-ui.table>
+                    </div>
+                @endif
+            @endif
+
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="$set('showImport', false)">{{ __('Cancel') }}</x-ui.button>
+                @if($importPreview !== null)
+                    <x-ui.button variant="secondary" wire:click="$set('importPreview', null)">{{ $importMode === 'quote' ? __('Try another photo') : __('Choose another file') }}</x-ui.button>
+                    <x-ui.button icon="fa-check" wire:click="importCsv" loading="importCsv" :disabled="($importPreview['created'] + $importPreview['updated']) === 0">
+                        {{ __('Import :count rows', ['count' => max(0, $importPreview['created'] + $importPreview['updated'] - count($skipRows))]) }}
+                    </x-ui.button>
+                @endif
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
 
     <x-ui.flash :keys="['hardware-price-message', 'status', 'message']" />
 
@@ -136,7 +240,7 @@
                 <div class="flex flex-wrap items-center gap-3">
                     @if($canManage)
                         <div class="boq-segmented" role="radiogroup" aria-label="{{ __('Status') }}">
-                            @foreach(['active' => __('Active'), 'inactive' => __('Inactive'), 'all' => __('All')] as $value => $label)
+                            @foreach(['active' => __('Active'), 'inactive' => __('Inactive'), 'review' => __('Needs review'), 'all' => __('All')] as $value => $label)
                                 <label class="{{ $status === $value ? 'is-active' : '' }} cursor-pointer">
                                     <input type="radio" wire:model.live="status" value="{{ $value }}" class="sr-only">
                                     {{ $label }}
@@ -185,6 +289,7 @@
         <x-bulk-bar :count="count($selected)">
             <button type="button" wire:click="bulkBookmark" class="boq-btn-secondary"><i class="fas fa-bookmark" aria-hidden="true"></i> {{ __('Bookmark') }}</button>
             @if($canManage)
+                <button type="button" wire:click="bulkVerify" class="boq-btn-secondary" title="{{ __('Confirm AI-collected prices so BOQ pricing can use them') }}"><i class="fas fa-user-check" aria-hidden="true"></i> {{ __('Mark reviewed') }}</button>
                 <button type="button" wire:click="bulkSetActive(true)" class="boq-btn-secondary"><i class="fas fa-circle-check" aria-hidden="true"></i> {{ __('Activate') }}</button>
                 <button type="button" wire:click="bulkSetActive(false)" wire:confirm="{{ __('Deactivate the selected prices?') }}" class="boq-btn-secondary"><i class="fas fa-ban" aria-hidden="true"></i> {{ __('Deactivate') }}</button>
                 <button type="button" wire:click="bulkDelete" wire:confirm="{{ __('Delete the selected prices? Prices linked to BOQ items are skipped.') }}" class="boq-btn-danger"><i class="fas fa-trash" aria-hidden="true"></i> {{ __('Delete') }}</button>
@@ -289,7 +394,15 @@
 
                         <td class="whitespace-nowrap">
                             <x-date :value="$price->last_verified_at ?? $price->fetched_at" />
-                            @if($price->last_verified_at)
+                            @if($price->review_status === \App\Models\HardwarePrice::REVIEW_PENDING)
+                                <div class="text-xs font-semibold text-amber-700" title="{{ __('Collected by AI. Not used for BOQ pricing until a person marks it reviewed.') }}">
+                                    <i class="fas fa-robot" aria-hidden="true"></i> {{ __('Needs review') }}@if($price->aiConfidencePercent() !== null) · {{ __(':percent% confidence', ['percent' => $price->aiConfidencePercent()]) }}@endif
+                                </div>
+                            @elseif($price->valid_until && $price->valid_until->isBefore(today()))
+                                <div class="text-xs font-semibold text-red-600"><i class="fas fa-hourglass-end" aria-hidden="true"></i> {{ __('Expired :date', ['date' => \App\Support\Format::date($price->valid_until)]) }}</div>
+                            @elseif($price->isStale())
+                                <div class="text-xs font-semibold text-amber-700" title="{{ __('Not updated for :days days', ['days' => config('boqs.price_stale_days')]) }}"><i class="fas fa-clock" aria-hidden="true"></i> {{ __('Stale') }}</div>
+                            @elseif($price->last_verified_at)
                                 <div class="text-xs text-emerald-600"><i class="fas fa-circle-check" aria-hidden="true"></i> {{ __('verified') }}</div>
                             @endif
                         </td>
@@ -439,12 +552,47 @@
                     <input id="form-source-url" type="url" wire:model="form.source_url" class="boq-field @error('form.source_url') has-error @enderror" placeholder="https://...">
                 </x-ui.field>
 
+                @if($possibleDuplicates !== [])
+                    <div class="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
+                        <p class="font-semibold"><i class="fas fa-clone" aria-hidden="true"></i> {{ __('This may already exist') }}</p>
+                        <ul class="mt-1 list-disc ps-5">
+                            @foreach($possibleDuplicates as $duplicate)
+                                <li>
+                                    <a href="{{ route('hardware-prices.show', $duplicate['id']) }}" target="_blank" class="boq-table-link">{{ $duplicate['item_name'] }}</a>
+                                    — <x-money :amount="$duplicate['price']" :currency="$duplicate['currency']" /> ({{ __(':percent% similar', ['percent' => $duplicate['similarity']]) }})
+                                </li>
+                            @endforeach
+                        </ul>
+                        <p class="mt-1">{{ __('Same unit, supplier and location. Edit that price instead, or save again to add this as a new price.') }}</p>
+                    </div>
+                @endif
+
                 <x-ui.field :label="__('Source Reference')" for="form-source-reference" error="form.source_reference">
                     <input id="form-source-reference" wire:model="form.source_reference" class="boq-field @error('form.source_reference') has-error @enderror" placeholder="{{ __('Price list, quotation, market survey...') }}">
                 </x-ui.field>
 
                 <x-ui.field :label="__('Price Date')" for="form-fetched-at" error="form.fetched_at" required>
                     <input id="form-fetched-at" type="datetime-local" wire:model="form.fetched_at" class="boq-field @error('form.fetched_at') has-error @enderror">
+                </x-ui.field>
+
+                <x-ui.field :label="__('Valid until')" for="form-valid-until" error="form.valid_until" :hint="__('When the quote expires. After it, the price is marked expired.')">
+                    <input id="form-valid-until" type="date" wire:model="form.valid_until" class="boq-field @error('form.valid_until') has-error @enderror">
+                </x-ui.field>
+
+                <x-ui.field :label="__('Tax')" for="form-tax-inclusive" error="form.tax_inclusive">
+                    <select id="form-tax-inclusive" wire:model="form.tax_inclusive" class="boq-field">
+                        <option value="">{{ __('Not stated') }}</option>
+                        <option value="1">{{ __('Tax included') }}</option>
+                        <option value="0">{{ __('Tax excluded') }}</option>
+                    </select>
+                </x-ui.field>
+
+                <x-ui.field :label="__('Delivery terms')" for="form-delivery-terms" error="form.delivery_terms">
+                    <input id="form-delivery-terms" wire:model="form.delivery_terms" maxlength="191" class="boq-field @error('form.delivery_terms') has-error @enderror" placeholder="{{ __('e.g. Delivered to site within Kampala') }}">
+                </x-ui.field>
+
+                <x-ui.field :label="__('Material code')" for="form-material-code" error="form.material_code">
+                    <input id="form-material-code" wire:model="form.material_code" maxlength="50" class="boq-field @error('form.material_code') has-error @enderror" placeholder="{{ __('e.g. CEM-42.5-50') }}">
                 </x-ui.field>
 
                 <div class="flex items-end pb-2">
