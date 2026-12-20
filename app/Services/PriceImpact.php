@@ -43,8 +43,10 @@ class PriceImpact
      */
     public function summary(Builder $stale): array
     {
+        // select() replaces the query's `boq_items.*`: MySQL refuses row columns
+        // mixed with aggregates when there is no GROUP BY.
         $row = (clone $stale)->reorder()->toBase()
-            ->selectRaw('COUNT(*) as items')
+            ->select(DB::raw('COUNT(*) as items'))
             ->selectRaw('SUM(CASE WHEN hardware_prices.price > boq_items.ai_suggested_rate THEN 1 ELSE 0 END) as up')
             ->selectRaw('SUM((hardware_prices.price - boq_items.ai_suggested_rate) * COALESCE(boq_items.quantity, 0)) as impact')
             ->first();
