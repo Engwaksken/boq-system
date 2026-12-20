@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The dashboard's "Today" action queue: what needs the user's attention across the
@@ -337,7 +338,7 @@ class TodayQueue
 
         if ($summary['count'] > 0) {
             $perBoq = (clone $stale)->reorder()->toBase()
-                ->selectRaw('boq_items.boq_id, COUNT(*) as aggregate')
+                ->select('boq_items.boq_id', DB::raw('COUNT(*) as aggregate'))
                 ->groupBy('boq_items.boq_id')->orderByDesc('aggregate')->limit(self::EXAMPLES)
                 ->pluck('aggregate', 'boq_id');
             $boqs = Boq::with('owner:id,name')->whereIn('id', $perBoq->keys())->get(['id', 'name', 'code', 'owner_id'])->keyBy('id');

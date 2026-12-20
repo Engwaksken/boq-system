@@ -114,6 +114,31 @@ class DailyUseTest extends TestCase
      | Morning brief
      * --------------------------------------------------------------- */
 
+    public function test_price_change_totals_do_not_mix_row_columns_with_aggregates(): void
+    {
+        // MySQL (ONLY_FULL_GROUP_BY) refuses `boq_items.*` next to COUNT()/SUM(); sqlite
+        // allows it, so check the SQL itself.
+        [$user, $boq] = $this->teamBoq();
+        $this->grant($user, ['boq.view']);
+        $price = HardwarePrice::factory()->create(['price' => 90]);
+        $this->item($boq, ['hardware_price_id' => $price->id, 'ai_suggested_rate' => 100]);
+        $this->actingAs($user);
+
+        $queries = [];
+        \Illuminate\Support\Facades\DB::listen(function ($query) use (&$queries) {
+            $queries[] = $query->sql;
+        });
+        app(PriceImpact::class)->summary(app(PriceImpact::class)->staleItems($boq));
+        $this->assertSame(1, app(TodayQueue::class)->for($user)->keyBy('key')['price-impact']['count']);
+
+        $aggregates = array_filter($queries, fn (string $sql) => preg_match('/\b(COUNT|SUM)\(/i', $sql)
+            && str_contains($sql, 'hardware_prices'));
+        $this->assertNotEmpty($aggregates);
+        foreach ($aggregates as $sql) {
+            $this->assertStringNotContainsString('"boq_items".*', $sql, $sql);
+        }
+    }
+
     public function test_morning_brief_is_emailed_once_a_day_and_only_with_something_to_do(): void
     {
         Notification::fake();
