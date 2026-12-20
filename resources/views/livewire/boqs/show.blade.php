@@ -8,6 +8,15 @@
         $isProcessing = $this->isProcessing;
         $pricingLocation = $boq->project?->location ?: $boq->project?->district ?: $boq->project?->country;
         $rate = fn ($value) => $value !== null ? \App\Support\Format::number((float) $value, 2) : '—';
+        // A number as it is edited in the table: the user's format, without trailing zeros.
+        $editNumber = function ($value, int $maxDecimals = 4): string {
+            if ($value === null || $value === '') {
+                return '';
+            }
+            $fraction = rtrim(\Illuminate\Support\Str::after(number_format((float) $value, $maxDecimals, '.', ''), '.'), '0');
+
+            return \App\Support\Format::number((float) $value, strlen($fraction));
+        };
         $statFilters = [
             ['key' => 'all', 'label' => __('Total Items'), 'value' => $itemStats['total'], 'icon' => 'fa-list', 'color' => 'green'],
             ['key' => 'matched', 'label' => __('Matched'), 'value' => $itemStats['matched'], 'icon' => 'fa-link', 'color' => 'blue'],
@@ -395,6 +404,12 @@
                 </x-bulk-bar>
             @endif
 
+            @if($canEdit && $items->isNotEmpty())
+                <p class="mb-2 text-xs text-slate-500">
+                    <i class="fas fa-keyboard" aria-hidden="true"></i>
+                    {{ __('Click a code, description, unit, quantity or reviewed rate to edit it. Enter saves and moves down, Tab moves right, Esc cancels. Approved items are locked.') }}
+                </p>
+            @endif
             <x-ui.table>
                 <thead>
                     <tr>
@@ -421,15 +436,24 @@
                             @if($canEdit)
                                 <td class="boq-check-col"><x-select-row :id="$item->id" /></td>
                             @endif
-                            <td class="whitespace-nowrap"><span class="boq-code">{{ $item->item_code ?: '—' }}</span></td>
+                            @php
+                                $inline = $canEdit && $item->status !== 'approved';
+                            @endphp
+                            <x-boq.inline-cell :item="$item" field="item_code" :value="(string) $item->item_code" :editable="$inline" :label="__('Item Code')" class="whitespace-nowrap">
+                                <span class="boq-code">{{ $item->item_code ?: '—' }}</span>
+                            </x-boq.inline-cell>
 
-                            <td class="min-w-[13rem] max-w-[22rem]">
+                            <x-boq.inline-cell :item="$item" field="description" :value="(string) $item->description" :editable="$inline" multiline :label="__('Description')" class="min-w-[13rem] max-w-[22rem]">
                                 <span class="block text-slate-800">{{ $item->description }}</span>
-                            </td>
+                            </x-boq.inline-cell>
 
-                            <td class="whitespace-nowrap">{{ $item->unit ?: '—' }}</td>
+                            <x-boq.inline-cell :item="$item" field="unit" :value="(string) $item->unit" :editable="$inline" :label="__('Unit')" class="whitespace-nowrap">
+                                {{ $item->unit ?: '—' }}
+                            </x-boq.inline-cell>
 
-                            <td class="is-numeric">{{ \App\Support\Format::number((float) $item->quantity, 2) }}</td>
+                            <x-boq.inline-cell :item="$item" field="quantity" :value="$editNumber($item->quantity)" :editable="$inline" numeric :label="__('Qty')">
+                                {{ \App\Support\Format::number((float) $item->quantity, 2) }}
+                            </x-boq.inline-cell>
 
                             <td class="is-numeric">{{ $rate($item->original_rate) }}</td>
 
@@ -477,7 +501,9 @@
                                 @endif
                             </td>
 
-                            <td class="is-numeric">{{ $rate($item->reviewed_rate) }}</td>
+                            <x-boq.inline-cell :item="$item" field="reviewed_rate" :value="$editNumber($item->reviewed_rate ?? $item->ai_suggested_rate, 2)" :editable="$inline" numeric :label="__('Reviewed')">
+                                {{ $rate($item->reviewed_rate) }}
+                            </x-boq.inline-cell>
 
                             <td class="is-numeric">{{ $rate($item->approved_rate) }}</td>
 

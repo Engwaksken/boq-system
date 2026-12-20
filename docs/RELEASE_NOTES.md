@@ -11,6 +11,9 @@ WhatsApp or a permanent worker; everything else works with defaults.
   and projects over budget; entries ordered for your role and marked **Your role**.
 - **Update to current prices** on a BOQ: see which items still use an old supplier price and the total
   change, then move them to the current price for review in one step.
+- **Edit BOQ items in the table**: code, description, unit, quantity and reviewed rate, with spreadsheet
+  keys (Enter, Tab, Esc). Rate overrides still need a reason; approved items stay locked; every edit is
+  in the activity history.
 - **Search everywhere** (Ctrl+K or /) with recently opened projects and BOQs.
 - **Quick add** (+) for BOQs, projects, expenses, follow-ups and prices.
 - **Prices from a quote photo**: AI reads a supplier quotation; you check every line before import.

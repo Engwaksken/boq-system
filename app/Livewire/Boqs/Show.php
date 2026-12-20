@@ -997,6 +997,114 @@ class Show extends Component
             .($result['skipped'] ? ' '.__(':count skipped (already approved or without a price).', ['count' => $result['skipped']]) : ''));
     }
 
+    /** Columns that can be edited directly in the items table. */
+    public const INLINE_FIELDS = ['item_code', 'description', 'unit', 'quantity', 'reviewed_rate'];
+
+    /**
+     * Save one cell edited in the items table. Returns the outcome to the browser
+     * instead of failing the request, so the cell can show the message in place:
+     *   ['ok' => true]                    saved
+     *   ['ok' => false, 'message' => ...] not saved (invalid, approved, or changed by someone else)
+     *   ['ok' => false, 'review' => true] a rate that differs from the suggestion: the review
+     *                                     dialog opens with it, to ask for the reason
+     *
+     * @param  ?string  $version  the row's updated_at when it was shown, to catch edits by someone else
+     * @return array{ok: bool, message?: string, review?: bool}
+     */
+    public function saveInline(int $itemId, string $field, mixed $value, ?string $version = null): array
+    {
+        abort_unless(in_array($field, self::INLINE_FIELDS, true), 422);
+        $boq = $this->authorisedBoq('boq.edit');
+
+        $value = is_string($value) ? trim($value) : $value;
+        if (in_array($field, ['quantity', 'reviewed_rate'], true) && is_string($value)) {
+            // Accept what people type: "1,250.50" or "1 250,5" style separators.
+            $value = self::parseNumber($value);
+        }
+
+        $validator = \Illuminate\Support\Facades\Validator::make(['value' => $value], ['value' => match ($field) {
+            'item_code' => ['nullable', 'string', 'max:255'],
+            'description' => ['required', 'string', 'max:10000'],
+            'unit' => ['nullable', 'string', 'max:50'],
+            'quantity' => ['required', 'numeric', 'min:0', 'max:99999999999'],
+            'reviewed_rate' => ['required', 'numeric', 'min:0', 'max:9999999999999.99'],
+        }], [], ['value' => match ($field) {
+            'item_code' => __('item code'), 'description' => __('description'), 'unit' => __('unit'),
+            'quantity' => __('quantity'), 'reviewed_rate' => __('rate'),
+        }]);
+        if ($validator->fails()) {
+            return ['ok' => false, 'message' => $validator->errors()->first('value')];
+        }
+
+        $result = DB::transaction(function () use ($boq, $itemId, $field, $value, $version): array {
+            $item = $this->lockedItemForBoq($boq, $itemId);
+
+            if ($item->status === 'approved') {
+                return ['ok' => false, 'message' => __('Approved items are locked. Create a revision to change them.')];
+            }
+            if ($version !== null && $version !== '' && $item->updated_at?->toIso8601String() !== $version) {
+                return ['ok' => false, 'message' => __('Someone else changed this item. The latest values are now shown; try again.')];
+            }
+
+            if ($field === 'reviewed_rate') {
+                $suggested = $item->ai_suggested_rate;
+                $matchesSuggestion = $suggested !== null && (float) $suggested > 0 && (float) $value > 0
+                    && abs((float) $suggested - (float) $value) < 0.005;
+                if (! $matchesSuggestion) {
+                    return ['ok' => false, 'review' => true];
+                }
+
+                $this->markReviewed($item, (float) $value, (string) ($item->notes ?? ''));
+                $this->syncBoqStatus($boq);
+
+                return ['ok' => true];
+            }
+
+            $previous = $item->{$field};
+            $changes = [$field => $value === '' ? null : $value];
+
+            // An unpriced row's amount follows its own quantity × original rate (lump sums untouched).
+            if ($field === 'quantity' && $item->approved_rate === null && $item->original_rate !== null
+                && abs((float) $item->amount - round((float) $item->quantity * (float) $item->original_rate, 2)) < 0.01) {
+                $changes['amount'] = round((float) $value * (float) $item->original_rate, 2);
+            }
+
+            $item->update($changes);
+
+            \App\Support\Activity::record('boq_item.edited', $item, \App\Support\Activity::boqRef($boq->id),
+                [$field => $previous], [$field => $item->{$field}]);
+
+            return ['ok' => true];
+        });
+
+        if (! empty($result['review'])) {
+            // Same rules as the review dialog: a rate other than the suggestion needs a reason.
+            $this->startReview($itemId);
+            $this->manualRate = (string) $value;
+            $this->addError('reviewNotes', __('Give a reason for a rate that differs from the suggested price.'));
+        }
+
+        return $result;
+    }
+
+    /**
+     * A typed number as a plain number string, read with the user's number format
+     * (Profile > Display): "1,250.50" or, for comma-decimal formats, "1.250,50" / "1 250,5".
+     * Anything unreadable is returned unchanged for validation to reject.
+     */
+    private static function parseNumber(string $value): string
+    {
+        $format = (string) (auth()->user()?->displayPreferences()['number_format'] ?? '1,234.56');
+        $commaDecimal = in_array($format, ['1.234,56', '1 234,56'], true);
+
+        $clean = str_replace([' ', "\u{00A0}", "\u{202F}", "'"], '', $value);
+        $clean = $commaDecimal
+            ? str_replace(['.', ','], ['', '.'], $clean)
+            : str_replace(',', '', $clean);
+
+        return is_numeric($clean) ? $clean : $value;
+    }
+
     public function openPriceRefresh(): void
     {
         $this->authorisedBoq('boq.edit');

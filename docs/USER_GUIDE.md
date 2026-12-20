@@ -50,6 +50,13 @@ New workspaces see **Getting started**, a checklist that ticks itself as you wor
    before/after table, then apply.
 8. Upload an **estimates** file to compare: you see every change before anything is saved.
 
+**Edit in the table.** Click an item's code, description, unit, quantity or reviewed rate to change it
+where it is, like a spreadsheet: **Enter** saves and moves down (Shift+Enter up), **Tab** moves right
+(Shift+Tab left), **Esc** cancels. Numbers are read in your number format (Profile › Display).
+Typing the suggested rate marks the item reviewed; any other rate opens the review dialog to ask for the
+reason. Approved items are locked, and if someone else changed the item first your edit is refused and
+the latest values are shown.
+
 ## Change an approved BOQ
 
 Use **Create revision** on the BOQ page, with a reason. A new version is made with every section and

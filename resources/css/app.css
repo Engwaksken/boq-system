@@ -3591,6 +3591,20 @@ button.boq-sort-th:hover {
     color: var(--boq-primary-text);
 }
 
+/* Editable cells in the BOQ items table (x-boq.inline-cell). */
+.boq-inline-display {
+    margin: -0.25rem -0.375rem;
+    padding: 0.25rem 0.375rem;
+    border-radius: 0.375rem;
+    cursor: text;
+    min-height: 1.5rem;
+    outline: 1px dashed transparent;
+    transition: outline-color .15s, background-color .15s;
+}
+.boq-inline-display:hover { outline-color: var(--boq-primary, #05645b); background: var(--boq-primary-soft, #eef8f6); }
+.boq-inline-display:focus-visible { outline: 2px solid var(--boq-primary, #05645b); background: var(--boq-primary-soft, #eef8f6); }
+.boq-inline-input { padding: 0.25rem 0.5rem; min-height: 2rem; font-size: 0.875rem; }
+
 } /* end @layer components */
 
 /* ============================================================

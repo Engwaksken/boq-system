@@ -2511,5 +2511,17 @@
     "Keep typing…": "Keep typing…",
     "to move": "to move",
     "to open": "to open",
-    "to search from any page": "to search from any page"
+    "to search from any page": "to search from any page",
+    "item code": "item code",
+    "description": "description",
+    "unit": "unit",
+    "quantity": "quantity",
+    "rate": "rate",
+    "Approved items are locked. Create a revision to change them.": "Approved items are locked. Create a revision to change them.",
+    "Someone else changed this item. The latest values are now shown; try again.": "Someone else changed this item. The latest values are now shown; try again.",
+    "Click a code, description, unit, quantity or reviewed rate to edit it. Enter saves and moves down, Tab moves right, Esc cancels. Approved items are locked.": "Click a code, description, unit, quantity or reviewed rate to edit it. Enter saves and moves down, Tab moves right, Esc cancels. Approved items are locked.",
+    "Not saved. Check your connection and try again.": "Not saved. Check your connection and try again.",
+    "Not saved.": "Not saved.",
+    "Click to edit": "Click to edit",
+    "Edit :field": "Edit :field"
 }
