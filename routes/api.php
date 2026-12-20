@@ -105,6 +105,16 @@ Route::prefix('v1')->group(function () {
                     ->name('receipts.store');
             });
 
+            // Follow-ups and site notes (project comments with photos) from the phone.
+            Route::get('follow-ups', [\App\Http\Controllers\Api\FieldController::class, 'followUps'])->middleware('throttle:120,1,field-read')->name('api.v1.follow-ups.index');
+            Route::post('follow-ups/{followUp}/status', [\App\Http\Controllers\Api\FieldController::class, 'followUpStatus'])->middleware('throttle:60,1,field-write')->name('api.v1.follow-ups.status');
+            Route::get('projects/{project}/follow-up-options', [\App\Http\Controllers\Api\FieldController::class, 'followUpOptions'])->middleware('throttle:120,1,field-read')->name('api.v1.follow-ups.options');
+            Route::post('projects/{project}/follow-ups', [\App\Http\Controllers\Api\FieldController::class, 'storeFollowUp'])->middleware('throttle:60,1,field-write')->name('api.v1.follow-ups.store');
+            Route::get('projects/{project}/notes', [\App\Http\Controllers\Api\FieldController::class, 'notes'])->middleware('throttle:120,1,field-read')->name('api.v1.notes.index');
+            Route::post('projects/{project}/notes', [\App\Http\Controllers\Api\FieldController::class, 'storeNote'])->middleware('throttle:60,1,field-write')->name('api.v1.notes.store');
+            Route::post('notes/{comment}/photos', [\App\Http\Controllers\Api\FieldController::class, 'storeNotePhoto'])->middleware('throttle:60,1,field-write')->name('api.v1.notes.photos.store');
+            Route::get('note-photos/{photo}', [\App\Http\Controllers\Api\FieldController::class, 'notePhoto'])->middleware('throttle:120,1,field-read')->name('api.v1.note-photos.show');
+
             Route::get('expense-receipts/{receipt}/download', [ExpenseReceiptController::class, 'download'])
                 ->middleware('throttle:30,1')
                 ->name('api.v1.expense-receipts.download');

@@ -5,7 +5,7 @@ namespace App\Livewire\Projects;
 use App\Models\FollowUp;
 use App\Models\Project;
 use App\Models\User;
-use App\Services\NotificationDispatcher;
+use App\Services\FollowUpService;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Locked;
@@ -53,14 +53,7 @@ class FollowUps extends Component
     /** People who can open this project, and so can be given its follow-ups. */
     private function assignableUsers(Project $project): Collection
     {
-        return User::query()
-            ->when($project->organisation_id === null,
-                fn ($q) => $q->whereKey($project->user_id),
-                fn ($q) => $q->where('organisation_id', $project->organisation_id))
-            ->orderBy('name')
-            ->get(['id', 'name', 'organisation_id'])
-            ->filter(fn (User $user) => $project->isAccessibleTo($user))
-            ->values();
+        return app(FollowUpService::class)->assignable($project);
     }
 
     public function openForm(): void
@@ -90,7 +83,7 @@ class FollowUps extends Component
         $this->showForm = true;
     }
 
-    public function save(NotificationDispatcher $dispatcher): void
+    public function save(FollowUpService $service): void
     {
         $project = $this->project();
         $existing = $this->editingId ? $project->followUps()->findOrFail($this->editingId) : null;
@@ -120,7 +113,7 @@ class FollowUps extends Component
             ]);
 
             if ($existing->assigned_to !== $previousAssignee && $existing->assigned_to !== $user->id) {
-                $this->notifyAssignee($dispatcher, $existing, $project, "follow-up-reassigned-{$existing->id}-{$existing->assigned_to}");
+                $service->notifyAssignee($user, $existing, $project, "follow-up-reassigned-{$existing->id}-{$existing->assigned_to}");
             }
 
             $this->showForm = false;
@@ -129,57 +122,15 @@ class FollowUps extends Component
             return;
         }
 
-        $followUp = FollowUp::create([
-            'organisation_id' => $project->organisation_id,
-            'project_id' => $project->id,
-            'boq_id' => $data['boq_id'] ?: null,
-            'title' => trim($data['title']),
-            'notes' => filled($data['notes']) ? trim($data['notes']) : null,
-            'assigned_to' => (int) $data['assigned_to'],
-            'created_by' => $user->id,
-            'due_date' => $data['due_date'] ?: null,
-            'status' => FollowUp::OPEN,
-        ]);
-
-        if ($followUp->assigned_to !== $user->id) {
-            $this->notifyAssignee($dispatcher, $followUp, $project, "follow-up-assigned-{$followUp->id}");
-        }
+        $service->create($user, $project, $data);
 
         $this->showForm = false;
-    }
-
-    private function notifyAssignee(NotificationDispatcher $dispatcher, FollowUp $followUp, Project $project, string $dedupeKey): void
-    {
-        $followUp->loadMissing('assignee');
-        if (! $followUp->assignee) {
-            return;
-        }
-
-        $dispatcher->notify(
-            user: $followUp->assignee,
-            category: 'deadlines',
-            type: 'project',
-            title: __('New follow-up: :title', ['title' => $followUp->title]),
-            message: __(':name assigned you a follow-up on ":project".', ['name' => auth()->user()->name, 'project' => $project->name])
-                .($followUp->due_date ? ' '.__('Due :date.', ['date' => $followUp->due_date->toDateString()]) : ''),
-            data: ['project_id' => $project->id, 'follow_up_id' => $followUp->id],
-            url: route('projects.show', $project).'#follow-ups',
-            dedupeKey: $dedupeKey,
-        );
     }
 
     public function toggleDone(int $id): void
     {
         $followUp = $this->project()->followUps()->findOrFail($id);
-        $user = auth()->user();
-        abort_unless($followUp->canBeUpdatedBy($user), 403);
-
-        $done = $followUp->status === FollowUp::OPEN;
-        $followUp->update([
-            'status' => $done ? FollowUp::DONE : FollowUp::OPEN,
-            'completed_at' => $done ? now() : null,
-            'completed_by' => $done ? $user->id : null,
-        ]);
+        app(FollowUpService::class)->setDone(auth()->user(), $followUp, $followUp->status === FollowUp::OPEN);
     }
 
     public function delete(int $id): void

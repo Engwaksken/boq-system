@@ -130,6 +130,24 @@ Generated from `php artisan route:list --path=api` on 2026-12-09 (165 endpoints)
 
 `POST /api/v1/expenses` accepts an optional `client_reference` (letters, digits, `-`, `_`; up to 64). The mobile app sets it on expenses recorded offline. If the same person sends an identical expense again with a reference (for example after the first response was lost), the saved expense is returned with status 200 instead of a 409 duplicate error. Without a reference, or from another person, an identical expense is still refused with 409.
 
+## follow-ups and site notes (mobile)
+
+| Method | Path | Auth | Requirements | Handler |
+|---|---|---|---|---|
+| GET | `/api/v1/follow-ups` | token | rate limit 120,1 (field-read) | FieldController@followUps |
+| POST | `/api/v1/follow-ups/{followUp}/status` | token | rate limit 60,1 (field-write) | FieldController@followUpStatus |
+| GET | `/api/v1/projects/{project}/follow-up-options` | token | rate limit 120,1 (field-read) | FieldController@followUpOptions |
+| POST | `/api/v1/projects/{project}/follow-ups` | token | rate limit 60,1 (field-write) | FieldController@storeFollowUp |
+| GET | `/api/v1/projects/{project}/notes` | token | rate limit 120,1 (field-read) | FieldController@notes |
+| POST | `/api/v1/projects/{project}/notes` | token | rate limit 60,1 (field-write) | FieldController@storeNote |
+| POST | `/api/v1/notes/{comment}/photos` | token | rate limit 60,1 (field-write) | FieldController@storeNotePhoto |
+| GET | `/api/v1/note-photos/{photo}` | token | rate limit 120,1 (field-read) | FieldController@notePhoto |
+
+- `GET follow-ups` lists my open follow-ups across projects; with `?project_id=` it lists every follow-up of that project (open first).
+- Site notes are project comments: they appear under Comments on the project page, and `@Full Name` mentions notify people, as on the web. Photos are JPG, PNG or WebP, up to 20 MB and 10 per note; only the note's author adds them, and sending the same photo again returns the stored one.
+- Creating a follow-up or note accepts `client_reference` (letters, digits, `-`, `_`; up to 64). Sending the same reference again returns the saved record with 200 instead of creating a second one. Setting a follow-up's status to the one it already has changes nothing.
+- These routes have their own rate-limit buckets, so a phone sending a queue of offline notes is not blocked by other requests.
+
 ## faqs
 
 | Method | Path | Auth | Requirements | Handler |

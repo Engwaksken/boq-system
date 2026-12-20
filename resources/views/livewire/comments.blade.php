@@ -31,6 +31,15 @@
                             @endif
                         </div>
                         <p class="mt-1 whitespace-pre-line text-sm text-slate-800 [overflow-wrap:anywhere]">{{ $comment->body }}</p>
+                        @if($comment->photos->isNotEmpty())
+                            <div class="mt-2 flex flex-wrap gap-2">
+                                @foreach($comment->photos as $photo)
+                                    <a href="{{ route('comment-photos.show', $photo) }}" target="_blank" rel="noopener" class="block overflow-hidden rounded-lg border border-slate-200" title="{{ __('Open photo') }}">
+                                        <img src="{{ route('comment-photos.show', $photo) }}" alt="{{ __('Site photo') }}" loading="lazy" class="h-20 w-20 object-cover">
+                                    </a>
+                                @endforeach
+                            </div>
+                        @endif
                     </li>
                 @endforeach
             </ul>

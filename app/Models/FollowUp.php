@@ -15,7 +15,7 @@ class FollowUp extends Model
 
     protected $fillable = [
         'organisation_id', 'project_id', 'boq_id', 'title', 'notes',
-        'assigned_to', 'created_by', 'due_date', 'status', 'completed_at', 'completed_by',
+        'assigned_to', 'created_by', 'due_date', 'status', 'completed_at', 'completed_by', 'client_reference',
     ];
 
     protected function casts(): array
