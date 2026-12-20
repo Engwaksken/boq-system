@@ -14,6 +14,7 @@
             <x-ui.button variant="secondary" icon="fa-scale-balanced" :href="route('hardware-prices.compare')">{{ __('Compare') }}</x-ui.button>
             <x-ui.button variant="secondary" icon="fa-lightbulb" :href="route('hardware-prices.recommendations')">{{ __('Recommendations') }}</x-ui.button>
             @if($canManage)
+                <x-ui.button variant="secondary" icon="fa-camera" wire:click="openImport('quote')" :title="__('Take or upload a photo of a supplier quotation; its prices are read for you to check')">{{ __('Quote photo') }}</x-ui.button>
                 <x-ui.button variant="secondary" icon="fa-file-import" wire:click="openImport">{{ __('Import CSV') }}</x-ui.button>
                 <x-ui.button icon="fa-plus" wire:click="createPrice">{{ __('Add Price') }}</x-ui.button>
             @endif
@@ -21,8 +22,31 @@
     </x-ui.page-header>
 
     @if($canManage && $showImport)
-        <x-ui.modal wire:key="price-import" id="price-import" :title="__('Import prices from CSV')" :subtitle="__('Nothing is saved until you confirm.')" icon="fa-file-import" size="xl" close="$set('showImport', false)">
-            @if($importPreview === null)
+        <x-ui.modal wire:key="price-import" id="price-import" :title="$importMode === 'quote' ? __('Prices from a quotation photo') : __('Import prices from CSV')" :subtitle="__('Nothing is saved until you confirm.')" :icon="$importMode === 'quote' ? 'fa-camera' : 'fa-file-import'" size="xl" close="$set('showImport', false)">
+            @if($importPreview === null && $importMode === 'quote')
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <x-ui.field :label="__('Quotation photo or PDF')" for="quote-file" error="quoteFile" :hint="__('Up to 10 MB. On a phone you can take the photo directly.')" class="sm:col-span-2">
+                        <input id="quote-file" type="file" wire:model="quoteFile" accept="image/*,.pdf" capture="environment" class="text-sm">
+                    </x-ui.field>
+                    <x-ui.field :label="__('Category')" for="quote-category" error="quoteCategory" required>
+                        <input id="quote-category" type="text" list="quote-categories" wire:model="quoteCategory" maxlength="100" class="boq-field" placeholder="{{ __('e.g. Cement') }}">
+                        <datalist id="quote-categories">
+                            @foreach($categoryOptions as $option)<option value="{{ $option }}"></option>@endforeach
+                        </datalist>
+                    </x-ui.field>
+                    <x-ui.field :label="__('Supplier')" for="quote-supplier" error="quoteSupplier" :hint="__('Leave empty to use the name on the quotation.')">
+                        <input id="quote-supplier" type="text" wire:model="quoteSupplier" maxlength="255" class="boq-field">
+                    </x-ui.field>
+                    <x-ui.field :label="__('Location')" for="quote-location" error="quoteLocation">
+                        <input id="quote-location" type="text" wire:model="quoteLocation" maxlength="255" class="boq-field" placeholder="{{ __('e.g. Kampala') }}">
+                    </x-ui.field>
+                </div>
+                <div class="mt-3 flex items-center gap-3">
+                    <x-ui.button icon="fa-wand-magic-sparkles" wire:click="previewQuote" loading="previewQuote,quoteFile">{{ __('Read prices') }}</x-ui.button>
+                    <span class="text-xs text-slate-500" wire:loading wire:target="previewQuote">{{ __('Reading the quotation… this can take up to a minute.') }}</span>
+                </div>
+                <p class="mt-3 text-xs text-slate-500">{{ __('Each priced line becomes a price you can check, untick or import. Totals, tax and subtotal lines are left out.') }}</p>
+            @elseif($importPreview === null)
                 <div class="flex flex-wrap items-end gap-3">
                     <x-ui.field :label="__('CSV file')" for="price-import-file" error="csvFile" :hint="__('Up to 5 MB. Required columns: item_name, category, unit, price, currency, supplier.')">
                         <input id="price-import-file" type="file" wire:model="csvFile" accept=".csv,.txt" class="text-sm">
@@ -41,6 +65,14 @@
                     <div><span class="block text-lg font-semibold">{{ $importPreview['skipped'] }}</span>{{ __('unchanged, skipped') }}</div>
                     <div><span class="block text-lg font-semibold {{ count($importPreview['errors']) ? 'text-red-600' : '' }}">{{ count($importPreview['errors']) }}</span>{{ __('with errors') }}</div>
                 </div>
+
+                @if($importMode === 'quote' && $quoteWarnings !== [])
+                    <x-ui.alert type="warning" :title="__('Check these before importing')">
+                        <ul class="list-disc ps-5 text-xs">
+                            @foreach(array_slice($quoteWarnings, 0, 10) as $warning)<li>{{ $warning }}</li>@endforeach
+                        </ul>
+                    </x-ui.alert>
+                @endif
 
                 @if($importPreview['errors'] !== [])
                     <div class="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
@@ -82,7 +114,7 @@
             <x-slot:footer>
                 <x-ui.button variant="secondary" wire:click="$set('showImport', false)">{{ __('Cancel') }}</x-ui.button>
                 @if($importPreview !== null)
-                    <x-ui.button variant="secondary" wire:click="$set('importPreview', null)">{{ __('Choose another file') }}</x-ui.button>
+                    <x-ui.button variant="secondary" wire:click="$set('importPreview', null)">{{ $importMode === 'quote' ? __('Try another photo') : __('Choose another file') }}</x-ui.button>
                     <x-ui.button icon="fa-check" wire:click="importCsv" loading="importCsv" :disabled="($importPreview['created'] + $importPreview['updated']) === 0">
                         {{ __('Import :count rows', ['count' => max(0, $importPreview['created'] + $importPreview['updated'] - count($skipRows))]) }}
                     </x-ui.button>

@@ -110,7 +110,10 @@ class Show extends Component
     #[Url(as: 'status', except: 'all')]
     public string $itemStatus = 'all';
 
-    public const ITEM_STATUSES = ['all', 'matched', 'unmatched', 'unpriced', 'pending', 'reviewed', 'approved', 'rejected'];
+    public const ITEM_STATUSES = ['all', 'matched', 'unmatched', 'unpriced', 'price-changed', 'pending', 'reviewed', 'approved', 'rejected'];
+
+    /** "Update to current prices": confirmation dialog for moving stale items to their supplier's current price. */
+    public bool $showPriceRefresh = false;
     public int $itemsPerPage = 25;
 
     public array $itemsPerPageOptions = [
@@ -135,6 +138,7 @@ class Show extends Component
 
         $this->boq = $boq;
         $this->refreshBoq();
+        \App\Support\RecentItems::record($user, 'boq', $boq->id, (string) $boq->name, $boq->code);
 
         if (! in_array($this->itemStatus, self::ITEM_STATUSES, true)) {
             $this->itemStatus = 'all';
@@ -993,6 +997,40 @@ class Show extends Component
             .($result['skipped'] ? ' '.__(':count skipped (already approved or without a price).', ['count' => $result['skipped']]) : ''));
     }
 
+    public function openPriceRefresh(): void
+    {
+        $this->authorisedBoq('boq.edit');
+        $this->showPriceRefresh = true;
+    }
+
+    public function closePriceRefresh(): void
+    {
+        $this->showPriceRefresh = false;
+    }
+
+    /**
+     * Move every item still on an old supplier price to that supplier's current
+     * price. Updated items go back to "pending" so the new rate is reviewed.
+     */
+    public function refreshLinkedPrices(\App\Services\PriceImpact $impact, PriceMatchingService $matcher): void
+    {
+        $boq = $this->authorisedBoq('boq.edit');
+
+        $updated = $impact->refresh($boq, (int) auth()->id(), $matcher);
+        if ($updated > 0) {
+            $this->syncBoqStatus($boq);
+        }
+
+        $this->showPriceRefresh = false;
+        $this->itemStatus = $updated > 0 ? 'pending' : $this->itemStatus;
+        $this->resetPage('itemsPage');
+        $this->refreshBoq();
+
+        session()->flash('status', trans_choice(
+            ':count item now uses the current supplier price and is waiting for review.|:count items now use the current supplier price and are waiting for review.',
+            $updated, ['count' => $updated]));
+    }
+
     public function openRevision(): void
     {
         $this->authorisedBoq('boq.edit');
@@ -1716,6 +1754,11 @@ class Show extends Component
                 )
 
                 ->when(
+                    $this->itemStatus === 'price-changed',
+                    fn ($query) => $query->whereIn('id', app(\App\Services\PriceImpact::class)->staleItems($this->boq)->select('boq_items.id'))
+                )
+
+                ->when(
                     in_array(
                         $this->itemStatus,
                         [
@@ -1851,6 +1894,10 @@ class Show extends Component
 
                 'locationSuggestions' =>
                     $this->showGenerateModal ? $this->locationSuggestions() : [],
+
+                'priceImpact' => app(\App\Services\PriceImpact::class)->summary(
+                    app(\App\Services\PriceImpact::class)->staleItems($this->boq)
+                ),
             ]
         );
     }

@@ -40,4 +40,14 @@ return [
         'fail_closed' => (bool) env('CLAMAV_FAIL_CLOSED', false),
     ],
 
+
+    /*
+    | Background work (AI pricing, imports, emails) runs on the queue.
+    | true: the scheduler starts a worker every minute that stops when the queue is
+    | empty (works on shared hosting, but jobs can wait up to a minute to start).
+    | false: you run a permanent worker (deploy/supervisor/boq-worker.conf or
+    | deploy/systemd/boq-worker.service), so jobs start within seconds.
+    */
+    'scheduled_queue_worker' => (bool) env('QUEUE_SCHEDULED_WORKER', true),
+
 ];

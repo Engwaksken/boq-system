@@ -162,6 +162,10 @@ class User extends Authenticatable implements MustVerifyEmail, WebAuthnAuthentic
         'in_app_expenses' => true,
         'email_deadlines' => true,
         'in_app_deadlines' => true,
+        // Morning brief: the Today list at about 7:00 local time, only on days with something to do.
+        'email_morning_brief' => true,
+        'sms_morning_brief' => false,
+        'whatsapp_morning_brief' => false,
         'frequency' => 'immediate',
     ];
 

@@ -98,6 +98,24 @@ class Index extends Component
         abort_unless(auth()->user()?->hasVerifiedEmail(), 403);
     }
 
+    /**
+     * Quick add (?new=1 from the top bar or search): open the record-expense form,
+     * on the project worked on last unless ?project= names one.
+     */
+    public function mount(): void
+    {
+        if (! request()->boolean('new')) {
+            return;
+        }
+
+        if ($this->projectFilter === '' && ($last = \App\Support\RecentItems::lastProjectId(auth()->user()))
+            && $this->projects()->contains('id', $last)) {
+            $this->projectFilter = (string) $last;
+        }
+
+        $this->create();
+    }
+
     public function updatedSearch(): void
     {
         $this->resetPage();

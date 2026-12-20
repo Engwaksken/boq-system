@@ -88,6 +88,11 @@ Route::get('/pwa/icons/{variant}.png', [\App\Http\Controllers\PwaController::cla
     ->name('pwa.icon');
 
 Route::get('/shared/boqs/{boq}/pdf', function (\App\Models\Boq $boq, \App\Services\BoqPdfService $pdfs) {
+    // Only when opened by someone other than a signed-in member of the BOQ's team.
+    if (! auth()->check() || auth()->user()->organisation_id !== $boq->organisation_id) {
+        app(\App\Services\ClientActivityNotifier::class)->sharedPdfOpened($boq);
+    }
+
     try {
         return $pdfs->pdf($boq)->stream($pdfs->filename($boq))
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');

@@ -25,12 +25,46 @@ class Preferences extends Component
 
     public string $font = 'default';
 
+    /** Menu items to show (Preferences > Menu); the rest are hidden from the sidebar. */
+    public array $menuItems = [];
+
     public function mount(): void
     {
         /** @var User $user */
         $user = auth()->user();
 
         $this->fill($user->interfacePreferences());
+        $this->menuItems = array_values(array_diff(array_keys(\App\Support\Navigation::HIDEABLE), \App\Support\Navigation::hiddenFor($user)));
+    }
+
+    /** Save which menu items show in the sidebar. */
+    public function saveMenu(): void
+    {
+        $shown = array_values(array_intersect(array_map('strval', $this->menuItems), array_keys(\App\Support\Navigation::HIDEABLE)));
+
+        /** @var User $user */
+        $user = auth()->user();
+        $user->forceFill([
+            'preferences' => array_merge($user->preferences ?? [], [
+                'hidden_nav' => array_values(array_diff(array_keys(\App\Support\Navigation::HIDEABLE), $shown)),
+            ]),
+        ])->save();
+
+        session()->flash('success', __('Your menu has been saved.'));
+        $this->redirectRoute('preferences');
+    }
+
+    /** Go back to the menu suggested for the user's role. */
+    public function resetMenu(): void
+    {
+        /** @var User $user */
+        $user = auth()->user();
+        $preferences = $user->preferences ?? [];
+        unset($preferences['hidden_nav']);
+        $user->forceFill(['preferences' => $preferences])->save();
+
+        session()->flash('success', __('The menu suggested for your role is back.'));
+        $this->redirectRoute('preferences');
     }
 
     /**

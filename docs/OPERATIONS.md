@@ -54,6 +54,20 @@ See also `DEPLOYMENT.md` (first install) and `GO_LIVE_CHECKLIST.md`.
 | `BOQ_PRICE_STALE_DAYS` | 90 | Prices without a validity date are "stale" after this |
 | `ERROR_ALERT_EMAIL` | — | Error alert recipient |
 | `CLAMAV_*` | off | Upload virus scanning |
+| `QUEUE_SCHEDULED_WORKER` | true | Scheduler starts a queue worker every minute; set false with a permanent worker |
+| `MORNING_BRIEF_TIME` / `_DAYS` | 07:00 / 1–6 | When the morning brief goes out (local time, 1 = Monday) |
+| `SMS_*`, `AFRICASTALKING_*`, `WHATSAPP_*` | log | Text messages for the morning brief |
+
+## Background worker
+
+AI pricing, imports and emails run on the queue. On shared hosting the scheduler starts a worker every
+minute (`QUEUE_SCHEDULED_WORKER=true`), so a job can wait up to a minute before it starts. On a VPS run a
+permanent worker instead so jobs start within seconds:
+
+- Supervisor: `deploy/supervisor/boq-worker.conf`; or systemd: `deploy/systemd/boq-worker@.service`.
+- Set `QUEUE_SCHEDULED_WORKER=false`, then `php artisan config:cache`.
+- After every deploy: `php artisan queue:restart`.
+- `/health` shows `queue.worker`, `queue.pending` and `queue.oldest_wait_seconds`.
 
 ## Notifications
 
@@ -69,6 +83,22 @@ the same notification twice.
 | @mention in a comment | project updates | The person mentioned |
 | Project deadline reminder (`projects:remind`, scheduled) | deadlines | Project members |
 | Price change on a bookmarked price | price alerts | The person who bookmarked it |
+
+| Client opened the signing link / shared PDF, or signed | BOQ changes | The BOQ owner (once per link, or once a day for the PDF) |
+| Morning brief (`notifications:morning`, hourly) | own switch | Everyone with something in Today, at 07:00 their time |
+
+**Morning brief.** Runs every hour and sends to users for whom it is now `MORNING_BRIEF_TIME` in their
+own timezone (users without one use the system timezone), on `MORNING_BRIEF_DAYS`. Nothing is sent on a
+day with nothing to do, and at most one brief per person per day. Email is on by default; SMS and
+WhatsApp are opt-in and need a phone number on the profile.
+Check who would get one: `php artisan notifications:morning --now --dry-run`.
+
+**SMS / WhatsApp.** Both default to the `log` driver (messages only written to the log).
+SMS: `SMS_DRIVER=africastalking` with `AFRICASTALKING_USERNAME` / `AFRICASTALKING_API_KEY`
+(and optionally a sender ID in `AFRICASTALKING_FROM`). WhatsApp: `WHATSAPP_DRIVER=whatsapp` with a
+Cloud API token and phone number id, and an approved template (`WHATSAPP_MORNING_BRIEF_TEMPLATE`)
+whose body takes {{1}} first name and {{2}} summary with link. Local numbers such as 0772… get
+`SMS_DEFAULT_COUNTRY_CODE` (256).
 
 Push notifications to the mobile app are not set up (they need a Firebase project).
 

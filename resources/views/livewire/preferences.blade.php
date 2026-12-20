@@ -55,6 +55,7 @@
     <x-ui.tabs :label="__('Preference sections')">
         <x-ui.tab @click="preferencesTab = 'appearance'" icon="fa-palette" x-bind:class="preferencesTab === 'appearance' ? 'is-active' : ''">{{ __('Appearance') }}</x-ui.tab>
         <x-ui.tab @click="preferencesTab = 'layout'" icon="fa-table-columns" x-bind:class="preferencesTab === 'layout' ? 'is-active' : ''">{{ __('Layout') }}</x-ui.tab>
+        <x-ui.tab @click="preferencesTab = 'menu'" icon="fa-bars" x-bind:class="preferencesTab === 'menu' ? 'is-active' : ''">{{ __('Menu') }}</x-ui.tab>
     </x-ui.tabs>
 
     <form wire:submit="save" class="boq-page-stack max-w-4xl">
@@ -154,6 +155,30 @@
                 loading="save"
                 x-on:click="try { localStorage.removeItem('boq.sidebar.collapsed'); } catch (e) {}"
             >{{ __('Save preferences') }}</x-ui.button>
+        </div>
+    </form>
+
+    {{-- Menu: hide sidebar items you never use. Hidden pages still open from links and search. --}}
+    <form wire:submit="saveMenu" x-show="preferencesTab === 'menu'" x-cloak class="boq-page-stack max-w-4xl">
+        <x-ui.card :title="__('Menu items')" icon="fa-bars" :subtitle="__('Untick what you never use to keep the menu short. Hidden pages still open from links, the Today list and search (Ctrl+K).')">
+            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                @foreach(\App\Support\Navigation::HIDEABLE as $key => $label)
+                    <label class="boq-toggle-row" wire:key="menu-{{ $key }}">
+                        <span class="text-sm font-medium text-slate-800">{{ __($label) }}</span>
+                        <input type="checkbox" role="switch" class="boq-switch" value="{{ $key }}" wire:model="menuItems">
+                    </label>
+                @endforeach
+            </div>
+            @unless(\App\Support\Navigation::customised(auth()->user()))
+                <p class="boq-field-help mt-3">{{ __('Showing the menu suggested for your role.') }}</p>
+            @endunless
+        </x-ui.card>
+
+        <div class="flex flex-wrap items-center justify-end gap-2">
+            @if(\App\Support\Navigation::customised(auth()->user()))
+                <x-ui.button variant="secondary" icon="fa-rotate-left" wire:click="resetMenu" loading="resetMenu">{{ __('Use the menu for my role') }}</x-ui.button>
+            @endif
+            <x-ui.button type="submit" icon="fa-floppy-disk" loading="saveMenu">{{ __('Save menu') }}</x-ui.button>
         </div>
     </form>
 </div>

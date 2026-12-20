@@ -1,0 +1,19 @@
+# Permanent queue worker for the BOQ System, for servers without Supervisor.
+# Copy to /etc/systemd/system/boq-worker@.service, replace the path and user, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now boq-worker@1 boq-worker@2
+# Set QUEUE_SCHEDULED_WORKER=false in .env. After each deploy: php artisan queue:restart
+
+[Unit]
+Description=BOQ System queue worker %i
+After=network.target mysql.service
+
+[Service]
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/boq-system
+ExecStart=/usr/bin/php artisan queue:work --sleep=1 --tries=3 --timeout=300 --max-time=3600 --memory=256
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

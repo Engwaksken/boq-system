@@ -19,6 +19,7 @@ class Show extends Component
         abort_unless($project->isAccessibleTo($user), 403);
 
         $this->project = $project;
+        \App\Support\RecentItems::record($user, 'project', $project->id, (string) $project->name, $project->code);
     }
 
     public function render()

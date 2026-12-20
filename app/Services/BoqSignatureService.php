@@ -358,29 +358,7 @@ class BoqSignatureService
 
     private function notifyOwner(Boq $boq, BoqSignature $signature, ?User $actor): void
     {
-        $ownerId = $boq->owner_id ?? $boq->project?->user_id;
-
-        if (! $ownerId || $ownerId === $actor?->id) {
-            return;
-        }
-
-        $locale = User::whereKey($ownerId)->value('locale') ?: config('app.locale');
-
-        try {
-            UserNotification::create([
-                'user_id' => $ownerId,
-                'type' => 'boq_signed',
-                'title' => __('BOQ signed by the client', [], $locale),
-                'message' => __(':name signed ":boq".', ['name' => $signature->name, 'boq' => $boq->name], $locale),
-                'data' => [
-                    'boq_id' => $boq->id,
-                    'boq_signature_id' => $signature->id,
-                    'url' => route('boqs.show', $boq),
-                ],
-            ]);
-        } catch (Throwable $e) {
-            report($e);
-        }
+        app(ClientActivityNotifier::class)->signed($boq, (string) $signature->name, (int) $signature->id, $actor?->id);
     }
 
     private function boqDirectory(Boq $boq): string

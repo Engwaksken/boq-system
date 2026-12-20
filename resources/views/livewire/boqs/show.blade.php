@@ -120,6 +120,26 @@
 
     <x-ui.flash :keys="['status', 'message']" :types="['message' => 'warning']" />
 
+    {{-- Linked supplier prices moved since these items were priced. --}}
+    @if($priceImpact['count'] > 0)
+        <x-ui.alert type="warning" :title="trans_choice(':count item still uses an old supplier price|:count items still use an old supplier price', $priceImpact['count'], ['count' => \App\Support\Format::number($priceImpact['count'], 0)])">
+            {{ __('Moving them to the current prices would change this BOQ by :amount (:up up, :down down).', [
+                'amount' => ($priceImpact['impact'] > 0 ? '+' : '').\App\Support\Format::money($priceImpact['impact'], $boq->currency),
+                'up' => $priceImpact['up'], 'down' => $priceImpact['down'],
+            ]) }}
+            <span class="mt-2 flex flex-wrap gap-2">
+                <button type="button" wire:click="$set('itemStatus', 'price-changed')" class="boq-btn-ghost boq-btn-sm">
+                    <i class="fas fa-filter" aria-hidden="true"></i> {{ __('Show these items') }}
+                </button>
+                @if($canEdit)
+                    <button type="button" wire:click="openPriceRefresh" class="boq-btn-secondary boq-btn-sm">
+                        <i class="fas fa-arrows-rotate" aria-hidden="true"></i> {{ __('Update to current prices') }}
+                    </button>
+                @endif
+            </span>
+        </x-ui.alert>
+    @endif
+
     @if(! empty($boq->metadata['superseded_by']))
         <x-ui.alert type="warning" :title="__('A newer version exists')">
             {{ __('This version is kept as it was approved. Make changes in the latest revision.') }}
@@ -314,6 +334,7 @@
                     <option value="matched">{{ __('Matched') }}</option>
                     <option value="unmatched">{{ __('Unmatched') }}</option>
                     <option value="unpriced">{{ __('No suggested price') }}</option>
+                    <option value="price-changed">{{ __('Supplier price changed') }}</option>
                     <option value="pending">{{ __('Pending') }}</option>
                     <option value="reviewed">{{ __('Reviewed') }}</option>
                     <option value="approved">{{ __('Approved') }}</option>
@@ -800,6 +821,20 @@
                 <x-ui.button type="submit" icon="fa-check" loading="confirmEstimates" :disabled="$estimatePreview['changes'] === []">
                     {{ trans_choice('Apply :count change|Apply :count changes', count($estimatePreview['changes']), ['count' => count($estimatePreview['changes'])]) }}
                 </x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
+
+    @if($showPriceRefresh)
+        <x-ui.modal wire:key="boq-price-refresh" id="boq-price-refresh" :title="__('Update to current prices')" icon="fa-arrows-rotate" size="sm" close="closePriceRefresh" submit="refreshLinkedPrices">
+            <p class="text-sm text-slate-600">
+                {{ trans_choice(':count item will take its supplier\'s current price.|:count items will take their supplier\'s current price.', $priceImpact['count'], ['count' => $priceImpact['count']]) }}
+                {{ __('BOQ total change: :amount.', ['amount' => ($priceImpact['impact'] > 0 ? '+' : '').\App\Support\Format::money($priceImpact['impact'], $boq->currency)]) }}
+            </p>
+            <p class="mt-2 text-sm text-slate-600">{{ __('Updated items go back to Pending so the new rates are reviewed. Approved items are never changed.') }}</p>
+            <x-slot:footer>
+                <x-ui.button variant="secondary" wire:click="closePriceRefresh">{{ __('Cancel') }}</x-ui.button>
+                <x-ui.button type="submit" icon="fa-arrows-rotate" loading="refreshLinkedPrices">{{ __('Update prices') }}</x-ui.button>
             </x-slot:footer>
         </x-ui.modal>
     @endif

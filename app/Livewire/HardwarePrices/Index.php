@@ -90,6 +90,16 @@ class Index extends Component
     public function mount(): void
     {
         $this->resetForm();
+
+        // Quick add (?new=1 from the top bar or search): open the add-price form straight away.
+        $user = auth()->user();
+        if ($user && ($user->organisation_id || $user->isSuperAdmin()) && $user->hasPermission('hardware-prices.manage')) {
+            if (request()->boolean('quote')) {
+                $this->openImport('quote');
+            } elseif (request()->boolean('new')) {
+                $this->createPrice();
+            }
+        }
     }
 
     public function updatedSearch(): void
@@ -537,12 +547,126 @@ class Index extends Component
     /** Rows the user unticked in the preview (left out of the import). */
     public array $skipRows = [];
 
-    public function openImport(): void
+    /** Import source: a CSV file, or a photo/PDF of a supplier quotation read by AI. */
+    public string $importMode = 'csv';
+
+    public $quoteFile = null;
+
+    public string $quoteCategory = '';
+
+    public string $quoteSupplier = '';
+
+    public string $quoteLocation = '';
+
+    /** The quotation's lines as an import CSV, built on preview and imported on confirm. */
+    #[\Livewire\Attributes\Locked]
+    public ?string $quoteCsv = null;
+
+    #[\Livewire\Attributes\Locked]
+    public array $quoteWarnings = [];
+
+    public function openImport(string $mode = 'csv'): void
     {
         $this->managementUser();
-        $this->reset(['csvFile', 'importPreview', 'importSummary', 'skipRows']);
+        $this->reset(['csvFile', 'importPreview', 'importSummary', 'skipRows', 'quoteFile', 'quoteCsv', 'quoteWarnings', 'quoteSupplier', 'quoteLocation']);
+        $this->importMode = in_array($mode, ['csv', 'quote'], true) ? $mode : 'csv';
         $this->resetValidation();
         $this->showImport = true;
+    }
+
+    /**
+     * Read a photo or PDF of a supplier quotation with AI and show its lines in the
+     * usual import preview. Nothing is saved until the user confirms; every line can
+     * be unticked, and the same matching rules as CSV imports apply.
+     */
+    public function previewQuote(\App\Services\ReceiptExtractionService $reader, HardwarePriceCsvImporter $importer): void
+    {
+        $user = $this->managementUser();
+        $this->validate([
+            'quoteFile' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
+            'quoteCategory' => ['required', 'string', 'max:100'],
+            'quoteSupplier' => ['nullable', 'string', 'max:255'],
+            'quoteLocation' => ['nullable', 'string', 'max:255'],
+        ], [], ['quoteFile' => __('quotation'), 'quoteCategory' => __('category')]);
+
+        try {
+            $read = $reader->extract($this->quoteFile, $user->organisation_id);
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->addError('quoteFile', str_replace('receipt', 'quotation', (string) collect($exception->errors())->flatten()->first()));
+
+            return;
+        }
+
+        $supplier = trim($this->quoteSupplier) !== '' ? trim($this->quoteSupplier) : trim((string) $read['supplier']);
+        if ($supplier === '') {
+            $this->addError('quoteSupplier', __('The supplier name could not be read. Type it and check again.'));
+
+            return;
+        }
+
+        $lines = array_values(array_filter($read['items'] ?? [], fn (array $line) => ($line['rate'] ?? null) !== null && $line['rate'] > 0));
+        if ($lines === []) {
+            $this->addError('quoteFile', __('No priced lines could be read from this quotation. Try a clearer photo.'));
+
+            return;
+        }
+
+        $this->quoteCsv = self::quoteCsv($lines, [
+            'category' => trim($this->quoteCategory),
+            'currency' => strtoupper((string) ($read['currency'] ?: \App\Support\Regional::currency())),
+            'supplier' => $supplier,
+            'location' => trim($this->quoteLocation),
+            'source_reference' => mb_substr(__('Quotation photo').': '.$this->quoteFile->getClientOriginalName(), 0, 255),
+            'fetched_at' => $read['purchase_date'] ?: now()->toDateString(),
+        ]);
+        $this->quoteWarnings = $read['warnings'] ?? [];
+
+        $this->withImportFile(function (string $path) use ($importer, $user) {
+            $this->importPreview = $importer->import($path, HardwarePrice::ownerOrganisationFor($user), dryRun: true);
+        });
+        $this->skipRows = [];
+    }
+
+    /** @param list<array{description: string, unit: string, rate: float}> $lines */
+    private static function quoteCsv(array $lines, array $common): string
+    {
+        $out = fopen('php://temp', 'r+');
+        $columns = ['item_name', 'category', 'unit', 'price', 'currency', 'supplier', 'location', 'source_reference', 'fetched_at'];
+        fputcsv($out, $columns, ',', '"', '');
+        foreach ($lines as $line) {
+            fputcsv($out, \App\Support\CsvSafe::row([
+                mb_substr(trim($line['description']), 0, 255), $common['category'], mb_substr(trim($line['unit']) ?: 'item', 0, 50),
+                number_format((float) $line['rate'], 2, '.', ''), $common['currency'], $common['supplier'], $common['location'],
+                $common['source_reference'], $common['fetched_at'],
+            ]), ',', '"', '');
+        }
+        rewind($out);
+
+        return (string) stream_get_contents($out);
+    }
+
+    /** Run $callback with the path of the file being imported (the CSV upload, or the quotation's lines). */
+    private function withImportFile(callable $callback): void
+    {
+        try {
+            if ($this->importMode === 'quote') {
+                abort_if($this->quoteCsv === null, 422);
+                $path = tempnam(sys_get_temp_dir(), 'quote');
+                file_put_contents($path, $this->quoteCsv);
+                try {
+                    $callback($path);
+                } finally {
+                    @unlink($path);
+                }
+
+                return;
+            }
+
+            abort_if($this->csvFile === null, 422);
+            $callback($this->csvFile->getRealPath());
+        } catch (RuntimeException $exception) {
+            $this->addError($this->importMode === 'quote' ? 'quoteFile' : 'csvFile', $exception->getMessage());
+        }
     }
 
     /** Read the file and show what would be created, updated, skipped or rejected. */
@@ -563,25 +687,25 @@ class Index extends Component
     public function importCsv(HardwarePriceCsvImporter $importer): void
     {
         $user = $this->managementUser();
-        abort_if($this->importPreview === null || $this->csvFile === null, 422);
+        abort_if($this->importPreview === null, 422);
 
         $started = microtime(true);
-        try {
+        $this->importSummary = null;
+        $this->withImportFile(function (string $path) use ($importer, $user) {
             $this->importSummary = $importer->import(
-                $this->csvFile->getRealPath(),
+                $path,
                 HardwarePrice::ownerOrganisationFor($user),
                 skipRows: array_values(array_map('intval', $this->skipRows)),
             );
-        } catch (RuntimeException $exception) {
-            $this->addError('csvFile', $exception->getMessage());
-
+        });
+        if ($this->importSummary === null) {
             return;
         }
 
         \App\Support\Activity::record(
             count($this->importSummary['errors']) > 0 && ($this->importSummary['created'] + $this->importSummary['updated']) === 0 ? 'import.failed' : 'import.completed',
             null, null, null, [
-                'kind' => 'price_csv',
+                'kind' => $this->importMode === 'quote' ? 'price_quote' : 'price_csv',
                 'rows' => $this->importSummary['created'] + $this->importSummary['updated'],
                 'created' => $this->importSummary['created'],
                 'updated' => $this->importSummary['updated'],
@@ -591,7 +715,7 @@ class Index extends Component
             ],
         );
 
-        $this->reset(['csvFile', 'importPreview', 'skipRows']);
+        $this->reset(['csvFile', 'importPreview', 'skipRows', 'quoteFile', 'quoteCsv', 'quoteWarnings']);
         session()->flash('hardware-price-message', __(':created created, :updated updated, :skipped skipped, :failed with errors.', [
             'created' => $this->importSummary['created'], 'updated' => $this->importSummary['updated'],
             'skipped' => $this->importSummary['skipped'], 'failed' => count($this->importSummary['errors']),
@@ -911,7 +1035,7 @@ class Index extends Component
                     $stats,
 
                 'categoryOptions' =>
-                    $this->showForm
+                    $this->showForm || ($this->showImport && $this->importMode === 'quote')
                         ? $this->categoryOptions($organisationId)
                         : [],
 

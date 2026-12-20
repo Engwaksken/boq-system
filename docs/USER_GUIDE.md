@@ -5,7 +5,17 @@
 The **Dashboard › Today** list shows what needs you, most urgent first:
 overdue projects, your overdue follow-ups, deadlines in the next 7 days, BOQ items waiting for review,
 unmatched items, items without a suggested price, draft projects without a BOQ, projects without a
-completion date and supplier price changes.
+completion date and supplier price changes. It also shows **Supplier prices changed on your BOQs**
+(items still on an old price), **Waiting for your approval** (for approvers) and **Projects over budget**
+(for people who see reports).
+
+The order follows your role: a quantity surveyor sees review and price work first, a finance officer
+budgets first, a project manager deadlines and follow-ups first. Entries chosen for your role are
+marked **Your role**; urgent entries always come first.
+
+**Morning brief**: on days with something to do you get the Today list by email at about 7:00 your
+time, with a link to each item. Turn it off, or switch to SMS or WhatsApp (when your administrator has
+set them up and your phone number is in your profile), in **Profile › Notifications › Morning brief**.
 
 - Click a line to see the projects or BOQs involved, then **Open** to go to the exact filtered list.
 - **Update dates** opens the project to fix an overdue or missing completion date.
@@ -15,6 +25,16 @@ completion date and supplier price changes.
 
 New workspaces see **Getting started**, a checklist that ticks itself as you work, and
 **Try a sample project** to practise on a small labelled BOQ.
+
+## Find anything, add anything
+
+- **Search** (top bar, or press **Ctrl+K** or **/** on any page): projects, BOQs, material prices and
+  pages, limited to what you can open. With nothing typed it lists what you opened recently.
+  Use ↑ ↓ and Enter to open a result.
+- **Quick add** (**+** in the top bar): new BOQ, new project, record an expense (on the project you
+  worked on last), add a follow-up, add a material price, or **prices from a quote photo**.
+- **Preferences › Menu**: untick menu items you never use. Until you choose, the menu suggested for
+  your role is used. Hidden pages still open from links, the Today list and search.
 
 ## Price a BOQ
 
@@ -54,6 +74,11 @@ and links to the new one. The PDF shows the version and approval status.
   **Recently viewed** lets you add items quickly.
 - **Price Changes**: changed, new and no-longer-available prices, with a note of how many changed since
   your last visit.
+- **On a BOQ**, a yellow note lists items still on an old supplier price and how much the BOQ would
+  change. **Show these items** filters to them; **Update to current prices** moves them to the current
+  price and back to *Pending* for review. Approved items are never changed.
+- **Quote photo**: take or upload a photo (or PDF) of a supplier quotation, choose the category, and
+  check the lines that were read before importing. Nothing is saved until you confirm; untick any line.
 
 ## Reports and exports
 

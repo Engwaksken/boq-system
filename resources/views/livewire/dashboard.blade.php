@@ -152,7 +152,7 @@
 
                                     <button type="button" class="flex min-w-0 flex-1 items-center gap-3 text-left" @click="details = ! details" :aria-expanded="details.toString()">
                                         <span class="min-w-0 flex-1">
-                                            <span class="block truncate text-sm font-semibold text-slate-900">{{ $entry['title'] }}</span>
+                                            <span class="block truncate text-sm font-semibold text-slate-900">{{ $entry['title'] }}@if($entry['focus'] ?? false)<span class="ml-2 align-middle text-[10px] font-medium uppercase tracking-wide text-emerald-700" title="{{ __('Shown first for your role') }}">{{ __('Your role') }}</span>@endif</span>
                                             <span class="block truncate text-xs text-slate-500">{{ $entry['reason'] }}</span>
                                         </span>
                                         <span class="hidden sm:inline-flex"><x-ui.badge :color="$style['badge']">{{ $style['label'] }}</x-ui.badge></span>

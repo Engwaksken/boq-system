@@ -1,5 +1,25 @@
 # Release notes
 
+## December 2026 — Daily use
+
+Deploy note: no new migrations. Add the new `.env` settings (see `.env.example`) only if you want SMS,
+WhatsApp or a permanent worker; everything else works with defaults.
+
+- **Morning brief**: the Today list by email at about 07:00 local time (SMS / WhatsApp optional), only
+  on days with something to do. Settings in Profile › Notifications.
+- **Today by role**: new entries for BOQ items on an old supplier price, items waiting for your approval
+  and projects over budget; entries ordered for your role and marked **Your role**.
+- **Update to current prices** on a BOQ: see which items still use an old supplier price and the total
+  change, then move them to the current price for review in one step.
+- **Search everywhere** (Ctrl+K or /) with recently opened projects and BOQs.
+- **Quick add** (+) for BOQs, projects, expenses, follow-ups and prices.
+- **Prices from a quote photo**: AI reads a supplier quotation; you check every line before import.
+- **Preferences › Menu**: hide menu items you do not use; sensible defaults per role.
+- **Client activity**: the owner is told when a client opens the signing link or shared PDF, and the
+  "signed" notice now also goes by email (per notification preferences).
+- **Operations**: optional permanent queue worker (Supervisor/systemd configs), `QUEUE_SCHEDULED_WORKER`,
+  queue wait time in `/health`; the dashboard's budget check is cached for 10 minutes.
+
 ## December 2026 — Product improvement roadmap
 
 Run `php artisan migrate` when deploying (additive migrations only; see OPERATIONS.md).

@@ -66,6 +66,11 @@ On cPanel without Supervisor, create a cron worker that runs frequently and exit
 
 Do not run both a persistent worker and the cPanel `--stop-when-empty` cron for the same queue unless intentionally scaling workers.
 
+The scheduler also starts a `--stop-when-empty` worker every minute unless `QUEUE_SCHEDULED_WORKER=false`.
+With a permanent worker (ready-made configs in `deploy/supervisor/boq-worker.conf` and
+`deploy/systemd/boq-worker@.service`), set `QUEUE_SCHEDULED_WORKER=false` and run
+`php artisan queue:restart` after each deploy.
+
 ## 5. Payment callbacks
 
 Expose the public webhook endpoint over HTTPS:

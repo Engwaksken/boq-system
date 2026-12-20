@@ -33,13 +33,17 @@
         $canManageTeam = $organisation && $authUser->hasVerifiedEmail()
             && $authUser->can('create', [\App\Models\Invitation::class, $organisation]);
 
-        $item = fn (string $label, string $routeName, string $icon, bool $show = true, ?string $pattern = null, array $params = []) => [
+        $hiddenNav = \App\Support\Navigation::hiddenFor($authUser);
+        $item = fn (string $label, string $routeName, string $icon, bool $show = true, ?string $pattern = null, array $params = [], ?string $key = null) => [
+            'key' => $key,
             'label' => $label,
             'url' => route($routeName, $params),
             'icon' => $icon,
             'show' => $show,
             'active' => $pattern ? request()->routeIs($pattern) : request()->routeIs($routeName),
         ];
+        // Hidden in Preferences > Menu (or by role default): drop it unless it is the page being viewed.
+        $visible = fn (array $link) => $link['show'] && ($link['key'] === null || $link['active'] || ! in_array($link['key'], $hiddenNav, true));
 
         /*
          * Sidebar navigation, grouped. Visibility rules are unchanged from the
@@ -51,18 +55,18 @@
                 'label' => 'Workspace',
                 'items' => [
                     $item('Dashboard', 'dashboard', 'fa-chart-line'),
-                    $item('Projects', 'projects.index', 'fa-folder-open', $authUser->hasPermission('projects.view'), 'projects.*'),
-                    $item('BOQs', 'boqs.index', 'fa-file-invoice-dollar', $authUser->hasPermission('boq.view'), 'boqs.*'),
-                    $item('Expenses & Receipts', 'expenses.index', 'fa-receipt', true, 'expenses.*'),
-                    $item('Reports', 'reports.accounting', 'fa-chart-pie', $authUser->hasPermission('reports.view'), 'reports.*'),
-                    $item('Team Invitations', 'team.index', 'fa-user-plus'),
+                    $item('Projects', 'projects.index', 'fa-folder-open', $authUser->hasPermission('projects.view'), 'projects.*', key: 'projects'),
+                    $item('BOQs', 'boqs.index', 'fa-file-invoice-dollar', $authUser->hasPermission('boq.view'), 'boqs.*', key: 'boqs'),
+                    $item('Expenses & Receipts', 'expenses.index', 'fa-receipt', true, 'expenses.*', key: 'expenses'),
+                    $item('Reports', 'reports.accounting', 'fa-chart-pie', $authUser->hasPermission('reports.view'), 'reports.*', key: 'reports'),
+                    $item('Team Invitations', 'team.index', 'fa-user-plus', key: 'team'),
                     $item('Project Assignments', 'team.assignments', 'fa-users', (bool) $canManageTeam),
                     array_merge(
-                        $item('Get Prices', 'hardware-prices.index', 'fa-tags', $authUser->hasPermission('hardware-prices.view'), 'hardware-prices.*'),
+                        $item('Get Prices', 'hardware-prices.index', 'fa-tags', $authUser->hasPermission('hardware-prices.view'), 'hardware-prices.*', key: 'prices'),
                         ['active' => request()->routeIs('hardware-prices.*') && ! request()->routeIs('hardware-prices.changes')],
                     ),
-                    $item('Price Changes', 'hardware-prices.changes', 'fa-arrow-trend-up', $authUser->hasPermission('hardware-prices.view')),
-                    $item('Top Suppliers', 'supplier-ratings.index', 'fa-ranking-star', $authUser->hasPermission('hardware-prices.view'), 'supplier-ratings.*'),
+                    $item('Price Changes', 'hardware-prices.changes', 'fa-arrow-trend-up', $authUser->hasPermission('hardware-prices.view'), key: 'price-changes'),
+                    $item('Top Suppliers', 'supplier-ratings.index', 'fa-ranking-star', $authUser->hasPermission('hardware-prices.view'), 'supplier-ratings.*', key: 'top-suppliers'),
                 ],
             ],
             [
@@ -80,7 +84,7 @@
                 'label' => 'Account',
                 'items' => [
                     $item('Preferences', 'preferences', 'fa-palette'),
-                    $item('FAQs', 'faqs.index', 'fa-circle-question', true, 'faqs.*'),
+                    $item('FAQs', 'faqs.index', 'fa-circle-question', true, 'faqs.*', key: 'faqs'),
                 ],
             ],
         ];
@@ -126,7 +130,7 @@
         }
 
         foreach ($navGroups as $index => $group) {
-            $navGroups[$index]['items'] = array_values(array_filter($group['items'], fn (array $link) => $link['show']));
+            $navGroups[$index]['items'] = array_values(array_filter($group['items'], $visible));
         }
 
         $navGroups = array_values(array_filter($navGroups, fn (array $group) => $group['items'] !== []));
@@ -366,6 +370,34 @@
                     <i class="fas fa-download" aria-hidden="true"></i>
                     <span>{{ __('Install app') }}</span>
                 </button>
+
+                <livewire:shell.global-search />
+
+                {{-- Quick add: the few things people record many times a day, one tap away. --}}
+                @php
+                    $lastProjectId = \App\Support\RecentItems::lastProjectId($authUser);
+                    $quickAdd = array_values(array_filter([
+                        ['label' => __('New BOQ'), 'url' => route('boqs.create'), 'icon' => 'fa-file-circle-plus'],
+                        $authUser->hasPermission('projects.create') ? ['label' => __('New project'), 'url' => route('projects.create'), 'icon' => 'fa-folder-plus'] : null,
+                        $authUser->hasVerifiedEmail() ? ['label' => __('Record an expense'), 'url' => route('expenses.index', ['new' => 1]), 'icon' => 'fa-receipt'] : null,
+                        $lastProjectId && $authUser->hasPermission('projects.view') ? ['label' => __('Add a follow-up'), 'url' => route('projects.show', $lastProjectId).'#follow-ups', 'icon' => 'fa-list-check'] : null,
+                        $authUser->hasPermission('hardware-prices.manage') && ($authUser->organisation_id || $authUser->isSuperAdmin()) ? ['label' => __('Add a material price'), 'url' => route('hardware-prices.index', ['new' => 1]), 'icon' => 'fa-tag'] : null,
+                        $authUser->hasPermission('hardware-prices.manage') && ($authUser->organisation_id || $authUser->isSuperAdmin()) ? ['label' => __('Prices from a quote photo'), 'url' => route('hardware-prices.index', ['quote' => 1]), 'icon' => 'fa-camera'] : null,
+                    ]));
+                @endphp
+                <div class="relative" x-data="{ open: false }" x-on:click.outside="open = false" x-on:keydown.escape.stop="open = false">
+                    <button type="button" class="boq-topbar-btn" @click="open = ! open" :aria-expanded="open.toString()" aria-haspopup="menu" title="{{ __('Quick add') }}">
+                        <i class="fas fa-plus" aria-hidden="true"></i>
+                        <span class="sr-only">{{ __('Quick add') }}</span>
+                    </button>
+                    <div x-show="open" x-cloak x-transition.origin.top.right class="boq-menu w-56" role="menu">
+                        @foreach($quickAdd as $action)
+                            <a href="{{ $action['url'] }}" class="boq-menu-item" role="menuitem">
+                                <i class="fas {{ $action['icon'] }}" aria-hidden="true"></i> {{ $action['label'] }}
+                            </a>
+                        @endforeach
+                    </div>
+                </div>
 
                 <livewire:shell.notifications-menu />
 
