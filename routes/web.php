@@ -143,6 +143,8 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/reports/projects', \App\Livewire\Reports\ProjectSummary::class)->middleware('verified')->name('reports.projects');
     Route::get('/reports/actions', \App\Livewire\Reports\Actions::class)->middleware('verified')->name('reports.actions');
     Route::get('/reports/adoption', \App\Livewire\Reports\Adoption::class)->middleware('verified')->name('reports.adoption');
+    Route::get('/comment-photos/{photo}', fn (\Illuminate\Http\Request $request, \App\Models\CommentPhoto $photo) => app(\App\Services\CommentPhotoService::class)->response($request->user(), $photo))
+        ->middleware(['verified', 'throttle:120,1'])->name('comment-photos.show');
     Route::get('/expense-receipts/{receipt}/download', [\App\Http\Controllers\Api\ExpenseReceiptController::class, 'download'])
         ->middleware(['verified', 'throttle:30,1'])->name('expense-receipts.download');
 
