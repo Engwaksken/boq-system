@@ -152,6 +152,28 @@ class ExpenseInvitationFlowTest extends TestCase
         $this->assertSame(1, Expense::where('project_id', $project->id)->count());
     }
 
+    public function test_an_offline_expense_sent_again_returns_the_saved_one(): void
+    {
+        $org = Organisation::factory()->create();
+        $user = $this->user($org);
+        $other = $this->user($org);
+        $project = Project::factory()->create(['organisation_id' => $org->id]);
+        $this->assignToProject($project, $user);
+        $this->assignToProject($project, $other);
+        $payload = $this->payload($project, ['client_reference' => 'phone-1734-abc']);
+
+        $first = $this->actingAs($user, 'sanctum')->postJson('/api/v1/expenses', $payload)->assertCreated();
+        $again = $this->actingAs($user, 'sanctum')->postJson('/api/v1/expenses', $payload)->assertOk();
+
+        $this->assertSame($first->json('data.id'), $again->json('data.id'));
+        $this->assertSame(1, Expense::where('project_id', $project->id)->count());
+
+        // Someone else sending the same details is still a duplicate, and so is a bad reference.
+        $this->actingAs($other, 'sanctum')->postJson('/api/v1/expenses', $payload)->assertConflict();
+        $this->actingAs($user, 'sanctum')->postJson('/api/v1/expenses', $this->payload($project, ['client_reference' => 'bad ref!']))
+            ->assertUnprocessable();
+    }
+
     public function test_one_expense_can_contain_multiple_items_and_sums_the_line_totals(): void
     {
         $org = Organisation::factory()->create();

@@ -32,13 +32,21 @@ class ExpenseService
         $total = round(array_sum(array_column($items, 'total')), 2);
         $deduplicationHash = $this->deduplicationHash($project, $data, $items, $total);
 
-        abort_if(
-            Expense::where('organisation_id', $project->organisation_id)
-                ->where('deduplication_hash', $deduplicationHash)
-                ->exists(),
-            409,
-            'A matching expense already exists for this project.'
-        );
+        $existing = Expense::where('organisation_id', $project->organisation_id)
+            ->where('deduplication_hash', $deduplicationHash)
+            ->first();
+        if ($existing) {
+            // An offline expense sent again by the same person (the first response was
+            // lost): return the one already saved, so the app can finish and attach the
+            // receipt. Anything else identical is still refused as a duplicate.
+            abort_unless(
+                filled($data['client_reference'] ?? null) && (int) $existing->creator_user_id === (int) $user->id,
+                409,
+                'A matching expense already exists for this project.'
+            );
+
+            return $existing->load('items');
+        }
 
         $expense = DB::transaction(function () use ($data, $items, $first, $project, $user, $total, $deduplicationHash): Expense {
             $expense = Expense::create(array_merge($data, [
