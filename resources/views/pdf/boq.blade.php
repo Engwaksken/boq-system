@@ -102,6 +102,7 @@
                 <td class="doc">
                     <strong>{{ __('BILL OF QUANTITIES') }}</strong>
                     {{ __('Ref') }}: {{ $boq->reference ?: 'BOQ-'.$boq->id }}<br>
+                    {{ __('Version') }}: {{ $boq->version ?: '1.0' }}<br>
                     {{ __('Date') }}: {{ \App\Support\Format::date($boq->created_at) ?? '—' }}
                 </td>
             </tr>
@@ -137,6 +138,12 @@
             <td>{{ collect([$project?->location, $project?->district, $project?->country])->filter()->implode(', ') ?: '—' }}</td>
             <td class="label">{{ __('Currency') }}</td>
             <td>{{ $currency }}</td>
+        </tr>
+        <tr>
+            <td class="label">{{ __('Version') }}</td>
+            <td>{{ $boq->version ?: '1.0' }}{{ ! empty($boq->metadata['revision_of']) ? ' — '.__('revision') : '' }}</td>
+            <td class="label">{{ __('Approval status') }}</td>
+            <td>{{ \Illuminate\Support\Str::headline((string) $boq->status) }}</td>
         </tr>
         @if($project?->consultant || $project?->contractor)
             <tr>

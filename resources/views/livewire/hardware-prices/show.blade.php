@@ -11,7 +11,12 @@
         __('Location') => $price->location,
         __('Source Reference') => $price->source_reference,
         __('Fetched At') => \App\Support\Format::date($price->fetched_at, true),
+        __('Valid until') => $price->valid_until ? \App\Support\Format::date($price->valid_until) : null,
+        __('Tax') => $price->tax_inclusive === null ? null : ($price->tax_inclusive ? __('Tax included') : __('Tax excluded')),
+        __('Delivery terms') => $price->delivery_terms,
+        __('Material code') => $price->material_code,
     ];
+    $missing = $price->missingDetails();
 @endphp
 
 <div class="boq-page-stack">
@@ -26,6 +31,14 @@
             @unless($price->is_active)
                 <x-ui.badge color="danger">{{ __('Inactive') }}</x-ui.badge>
             @endunless
+            @if($price->review_status === \App\Models\HardwarePrice::REVIEW_PENDING)
+                <x-ui.badge color="warning" icon="fa-robot">{{ __('Needs review') }}@if($price->aiConfidencePercent() !== null) · {{ __(':percent% confidence', ['percent' => $price->aiConfidencePercent()]) }}@endif</x-ui.badge>
+            @endif
+            @if($price->valid_until && $price->valid_until->isBefore(today()))
+                <x-ui.badge color="danger" icon="fa-hourglass-end">{{ __('Expired') }}</x-ui.badge>
+            @elseif($price->isStale())
+                <x-ui.badge color="warning" icon="fa-clock">{{ __('Stale') }}</x-ui.badge>
+            @endif
         </div>
 
         <x-slot:actions>
@@ -55,6 +68,18 @@
                     </div>
                 @endforeach
             </dl>
+            @if($missing !== [])
+                <p class="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <i class="fas fa-circle-exclamation" aria-hidden="true"></i>
+                    {{ __('Not recorded: :fields. Check these with the supplier before relying on this price.', ['fields' => implode(', ', array_map(fn ($field) => __($field), $missing))]) }}
+                </p>
+            @endif
+            @if($price->review_status === \App\Models\HardwarePrice::REVIEW_PENDING)
+                <p class="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <i class="fas fa-robot" aria-hidden="true"></i>
+                    {{ __('Collected by AI from :source. It is not used to price BOQs until a price manager marks it reviewed.', ['source' => $price->source_reference ?: __('an online source')]) }}
+                </p>
+            @endif
         </x-ui.card>
     </div>
 

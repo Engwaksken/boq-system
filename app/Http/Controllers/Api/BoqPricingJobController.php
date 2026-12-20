@@ -278,7 +278,7 @@ class BoqPricingJobController extends Controller
             return DB::transaction(function () use ($job) {
                 // Mark remaining unpriced items as skipped
                 $skippedCount = $job->items()
-                    ->whereIn('pricing_status', ['pending', 'processing'])
+                    ->whereIn('pricing_status', ['unpriced', 'pricing'])
                     ->update([
                         'pricing_status' => 'skipped',
                         'pricing_error' => null,

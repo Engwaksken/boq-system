@@ -135,6 +135,9 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/team/assignments', TeamAssignments::class)->middleware('verified')->name('team.assignments');
     Route::get('/expenses', ExpensesIndex::class)->middleware('verified')->name('expenses.index');
     Route::get('/reports/accounting', \App\Livewire\Reports\Accounting::class)->middleware('verified')->name('reports.accounting');
+    Route::get('/reports/projects', \App\Livewire\Reports\ProjectSummary::class)->middleware('verified')->name('reports.projects');
+    Route::get('/reports/actions', \App\Livewire\Reports\Actions::class)->middleware('verified')->name('reports.actions');
+    Route::get('/reports/adoption', \App\Livewire\Reports\Adoption::class)->middleware('verified')->name('reports.adoption');
     Route::get('/expense-receipts/{receipt}/download', [\App\Http\Controllers\Api\ExpenseReceiptController::class, 'download'])
         ->middleware(['verified', 'throttle:30,1'])->name('expense-receipts.download');
 

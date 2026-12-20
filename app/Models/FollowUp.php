@@ -23,6 +23,26 @@ class FollowUp extends Model
         return ['due_date' => 'date', 'completed_at' => 'datetime'];
     }
 
+    protected static function booted(): void
+    {
+        static::created(fn (self $followUp) => \App\Support\Activity::record(
+            'follow_up.created', $followUp, \App\Support\Activity::projectRef($followUp->project_id), null,
+            ['title' => $followUp->title, 'assigned_to' => $followUp->assigned_to, 'due_date' => $followUp->due_date?->toDateString()],
+            $followUp->organisation_id,
+        ));
+
+        static::updated(function (self $followUp): void {
+            foreach (['status' => $followUp->status === self::DONE ? 'follow_up.completed' : 'follow_up.reopened', 'assigned_to' => 'follow_up.reassigned', 'due_date' => 'follow_up.rescheduled'] as $field => $action) {
+                if ($followUp->wasChanged($field)) {
+                    \App\Support\Activity::record($action, $followUp, \App\Support\Activity::projectRef($followUp->project_id),
+                        [$field => $followUp->getOriginal($field) instanceof \DateTimeInterface ? $followUp->getOriginal($field)->format('Y-m-d') : $followUp->getOriginal($field)],
+                        [$field => $followUp->{$field} instanceof \DateTimeInterface ? $followUp->{$field}->format('Y-m-d') : $followUp->{$field}, 'title' => $followUp->title],
+                        $followUp->organisation_id);
+                }
+            }
+        });
+    }
+
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class);

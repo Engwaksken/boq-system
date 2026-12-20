@@ -17,6 +17,37 @@
 
     <x-ui.flash :keys="['error', 'status', 'message']" />
 
+    @if($recent->isNotEmpty() || $saved->isNotEmpty())
+        <div class="grid gap-5 lg:grid-cols-2">
+            @if($recent->isNotEmpty())
+                <x-ui.collapse-card key="compare-recent" :title="__('Recently viewed')" icon="fa-clock-rotate-left">
+                    <div class="flex flex-wrap gap-2">
+                        @foreach($recent as $item)
+                            <button type="button" wire:click="addToSelection({{ $item->id }})" class="boq-btn-ghost boq-btn-sm" title="{{ __('Add to comparison') }}">
+                                <i class="fas fa-plus text-[10px]" aria-hidden="true"></i> {{ $item->item_name }} · <x-money :amount="$item->price" :currency="$item->currency" />
+                            </button>
+                        @endforeach
+                    </div>
+                </x-ui.collapse-card>
+            @endif
+            @if($saved->isNotEmpty())
+                <x-ui.collapse-card key="compare-saved" :title="__('Saved comparisons')" icon="fa-floppy-disk">
+                    <ul class="grid gap-1 text-sm">
+                        @foreach($saved as $comparisonRow)
+                            <li class="flex items-center justify-between gap-2" wire:key="saved-{{ $comparisonRow->id }}">
+                                <button type="button" wire:click="loadComparison({{ $comparisonRow->id }})" class="boq-table-link text-left">{{ $comparisonRow->name }}</button>
+                                <span class="flex items-center gap-2 text-xs text-slate-500">
+                                    {{ trans_choice(':count item|:count items', count(json_decode($comparisonRow->hardware_price_ids, true) ?: []), ['count' => count(json_decode($comparisonRow->hardware_price_ids, true) ?: [])]) }}
+                                    <button type="button" wire:click="deleteComparison({{ $comparisonRow->id }})" class="boq-btn-ghost boq-btn-sm" title="{{ __('Delete') }}"><i class="fas fa-trash" aria-hidden="true"></i><span class="sr-only">{{ __('Delete') }}</span></button>
+                                </span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </x-ui.collapse-card>
+            @endif
+        </div>
+    @endif
+
     <x-ui.card :title="__('Select Items')" icon="fa-list-check">
         <x-slot:actions>
             <button type="button" wire:click="compare" wire:loading.attr="disabled" wire:target="compare" class="boq-btn-primary">
@@ -51,6 +82,26 @@
     </x-ui.card>
 
     @if(isset($comparison) && count($comparison) > 0)
+        <div class="rounded-xl border px-4 py-3 text-sm {{ ($summary['comparable'] ?? false) ? 'border-sky-200 bg-sky-50 text-sky-900' : 'border-amber-300 bg-amber-50 text-amber-900' }}" role="status">
+            @if($summary['comparable'] ?? false)
+                <i class="fas fa-scale-balanced" aria-hidden="true"></i>
+                {{ __('Ranked on a like-for-like basis: :basis.', ['basis' => $summary['basis']['description'] ?? '']) }}
+                @if(($summary['excluded'] ?? 0) > 0)
+                    {{ trans_choice(':count offer is shown but not ranked (see notes).|:count offers are shown but not ranked (see notes).', $summary['excluded'], ['count' => $summary['excluded']]) }}
+                @endif
+            @else
+                <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                {{ __('These offers cannot be ranked: they have different unit types, currencies or tax bases. No currency is converted.') }}
+            @endif
+        </div>
+
+        <div class="flex flex-wrap items-end gap-2">
+            <x-ui.field :label="__('Save this comparison')" for="compare-save-name" error="saveName">
+                <input id="compare-save-name" type="text" wire:model="saveName" maxlength="120" class="boq-field" placeholder="{{ __('e.g. Cement suppliers, Kampala') }}">
+            </x-ui.field>
+            <x-ui.button variant="secondary" icon="fa-floppy-disk" wire:click="saveComparison" loading="saveComparison">{{ __('Save') }}</x-ui.button>
+        </div>
+
         <x-ui.card :title="__('Comparison')" icon="fa-table-columns" :padded="false">
             @php
                 $rows = [
@@ -60,7 +111,13 @@
                     __('Unit') => fn ($i) => $text($i['unit'] ?? null),
                     __('Supplier') => fn ($i) => $text($i['supplier'] ?? null),
                     __('Location') => fn ($i) => $text($i['location'] ?? null),
-                    __('Fetched At') => fn ($i) => \App\Support\Format::date($i['fetched_at'] ?? null, true) ?? '—',
+                    __('Fetched At') => fn ($i) => (\App\Support\Format::date($i['fetched_at'] ?? null, true) ?? '—').(($i['is_stale'] ?? false) ? ' · '.__('Stale') : ''),
+                    __('Valid until') => fn ($i) => \App\Support\Format::date($i['valid_until'] ?? null) ?? '—',
+                    __('Tax') => fn ($i) => ($i['tax_inclusive'] ?? null) === null ? __('Not stated') : (($i['tax_inclusive']) ? __('Tax included') : __('Tax excluded')),
+                    __('Delivery terms') => fn ($i) => $text($i['delivery_terms'] ?? null),
+                    __('Price per base unit') => fn ($i) => ($i['unit_price'] ?? null) !== null ? \App\Support\Format::number((float) $i['unit_price'], 2).' / '.$i['base_unit'] : '—',
+                    __('Conversion') => fn ($i) => $text($i['conversion_assumption'] ?? null),
+                    __('Ranking note') => fn ($i) => ($i['comparable'] ?? false) ? __('Ranked') : ($i['comparison_note'] ?? __('Not ranked')),
                     __('Lowest') => fn ($i) => $fmt($i['price_history']['lowest'] ?? null),
                     __('Highest') => fn ($i) => $fmt($i['price_history']['highest'] ?? null),
                     __('Average') => fn ($i) => $fmt($i['price_history']['average'] ?? null),

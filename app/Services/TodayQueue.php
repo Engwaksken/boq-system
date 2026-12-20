@@ -203,6 +203,7 @@ class TodayQueue
     private function projectEntry(string $key, string $severity, string $icon, string $title, string $reason, Builder $query, string $url): array
     {
         $count = (clone $query)->count();
+        $canEdit = auth()->user()?->hasPermission('projects.edit') ?? false;
         $records = $count === 0 ? [] : $query->with('user:id,name')->limit(self::EXAMPLES)
             ->get(['id', 'name', 'code', 'status', 'user_id', 'expected_completion_date'])
             ->map(fn (Project $project) => [
@@ -212,6 +213,10 @@ class TodayQueue
                 'owner' => $project->user?->name,
                 'due' => $project->expected_completion_date,
                 'count' => null,
+                // Quick action: fix the date or progress without leaving the flow.
+                'action' => $canEdit && in_array($key, ['overdue', 'due-soon', 'no-date'], true)
+                    ? ['label' => __('Update dates'), 'url' => route('projects.edit', $project)]
+                    : null,
             ])->all();
 
         return compact('key', 'severity', 'icon', 'count', 'title', 'reason', 'url', 'records');

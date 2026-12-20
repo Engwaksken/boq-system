@@ -64,6 +64,7 @@ class User extends Authenticatable implements MustVerifyEmail, WebAuthnAuthentic
     {
         return [
             'email_verified_at' => 'datetime',
+            'price_changes_seen_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
             'last_login_at' => 'datetime',

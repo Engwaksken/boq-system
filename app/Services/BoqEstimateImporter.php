@@ -39,14 +39,14 @@ class BoqEstimateImporter
         fputcsv($out, ['ID', 'Item', 'Description', 'Unit', 'Quantity', 'Estimated Rate'], ',', '"', '');
 
         $boq->items()->orderBy('id')->each(function (BoqItem $item) use ($out): void {
-            fputcsv($out, [
+            fputcsv($out, \App\Support\CsvSafe::row([
                 $item->id,
                 $item->item_code,
                 $item->description,
                 $item->unit,
                 (float) $item->quantity,
                 $item->original_rate !== null ? (float) $item->original_rate : '',
-            ], ',', '"', '');
+            ]), ',', '"', '');
         });
 
         rewind($out);

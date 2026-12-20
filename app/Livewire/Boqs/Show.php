@@ -11,6 +11,7 @@ use App\Services\PriceMatchingService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -50,6 +51,11 @@ class Show extends Component
 
     public bool $showGenerateModal = false;
 
+    /** "Create revision": a copy of the BOQ with the next version, open for review. */
+    public bool $showRevision = false;
+
+    public string $revisionReason = '';
+
     /** Bulk rate adjustment: percentage applied to the selected items after a preview. */
     public bool $showBulkAdjust = false;
 
@@ -78,6 +84,15 @@ class Show extends Component
     public array $generationSummary = [];
 
     public ?int $reviewingItemId = null;
+
+    /** The reviewed item's updated_at when the review opened, to catch edits by someone else. */
+    #[Locked]
+    public ?string $reviewingItemVersion = null;
+
+    /** "Request clarification" in the review dialog: the question for the BOQ owner. */
+    public bool $showClarify = false;
+
+    public string $clarifyReason = '';
     public ?int $rejectingItemId = null;
     public ?int $matchingItemId = null;
 
@@ -483,6 +498,10 @@ class Show extends Component
         $this->reviewingItemId =
             $item->id;
 
+        $this->reviewingItemVersion = $item->updated_at?->toIso8601String();
+        $this->showClarify = false;
+        $this->clarifyReason = '';
+
         $this->rejectingItemId =
             null;
 
@@ -707,9 +726,12 @@ class Show extends Component
                     422,
                     'Approved items cannot be reviewed again.'
                 );
+                $this->assertUnchangedSinceOpened($item);
 
+                // A suggested rate of 0 means no price was found (see BoqItem::scopeNeedsPrice).
                 if (
                     $item->ai_suggested_rate === null
+                    || (float) $item->ai_suggested_rate <= 0
                 ) {
                     throw ValidationException::withMessages([
                         'review' =>
@@ -758,6 +780,18 @@ class Show extends Component
                 ],
             ]);
 
+        // A manual override stays visible with its reason: required when the rate
+        // differs from the suggestion, and for a nil (0) rate.
+        $suggested = $boq->items()->whereKey($itemId)->value('ai_suggested_rate');
+        $isOverride = (float) $validated['manualRate'] <= 0
+            || $suggested === null
+            || abs((float) $suggested - (float) $validated['manualRate']) >= 0.005;
+        if ($isOverride && trim((string) ($validated['reviewNotes'] ?? '')) === '') {
+            throw ValidationException::withMessages([
+                'reviewNotes' => __('Give a reason for a rate that differs from the suggested price.'),
+            ]);
+        }
+
         DB::transaction(
             function () use (
                 $boq,
@@ -775,6 +809,7 @@ class Show extends Component
                     422,
                     'Approved items cannot be reviewed again.'
                 );
+                $this->assertUnchangedSinceOpened($item);
 
                 $this->markReviewed(
                     $item,
@@ -958,6 +993,35 @@ class Show extends Component
             .($result['skipped'] ? ' '.__(':count skipped (already approved or without a price).', ['count' => $result['skipped']]) : ''));
     }
 
+    public function openRevision(): void
+    {
+        $this->authorisedBoq('boq.edit');
+        abort_unless(auth()->user()->can('update', $this->boq), 403);
+        $this->revisionReason = '';
+        $this->resetValidation();
+        $this->showRevision = true;
+    }
+
+    /** Copy this BOQ into a new version; the original stays exactly as approved. */
+    public function createRevision(\App\Services\BoqRevisionService $revisions): void
+    {
+        $boq = $this->authorisedBoq('boq.edit');
+        abort_unless(auth()->user()->can('update', $boq), 403);
+        $reason = trim($this->validate(['revisionReason' => ['required', 'string', 'min:3', 'max:1000']], [], ['revisionReason' => __('reason')])['revisionReason']);
+
+        try {
+            $revision = $revisions->create($boq, auth()->user(), $reason);
+        } catch (ValidationException $e) {
+            $this->addError('revisionReason', collect($e->errors())->flatten()->first());
+
+            return;
+        }
+
+        $this->showRevision = false;
+        session()->flash('status', __('Version :version created. Approved rates were copied as reviewed rates and need approval again.', ['version' => $revision->version]));
+        $this->redirectRoute('boqs.show', $revision);
+    }
+
     public function openBulkAdjust(): void
     {
         $this->authorisedBoq('boq.edit');
@@ -974,7 +1038,12 @@ class Show extends Component
             'adjustPercent' => ['required', 'numeric', 'between:-90,500', 'not_in:0'],
         ], [], ['adjustPercent' => __('percentage')])['adjustPercent'];
 
+        $started = microtime(true);
         $result = $review->adjust($boq, array_map('intval', $this->selected), $percent, (int) auth()->id());
+        \App\Support\Activity::record('bulk.completed', $boq, \App\Support\Activity::boqRef($boq->id), null, [
+            'kind' => 'rate_adjustment', 'rows' => $result['done'], 'skipped' => $result['skipped'], 'percent' => $percent,
+            'duration_ms' => (int) round((microtime(true) - $started) * 1000),
+        ], $boq->organisation_id);
 
         $this->showBulkAdjust = false;
         $this->finishBulk(__(':done rate(s) adjusted and marked reviewed.', ['done' => $result['done']])
@@ -1232,6 +1301,65 @@ class Show extends Component
                 );
     }
 
+    /** Refuse to overwrite a review someone else saved after this dialog opened. */
+    private function assertUnchangedSinceOpened(BoqItem $item): void
+    {
+        if ($this->reviewingItemId === $item->id && $this->reviewingItemVersion !== null
+            && $item->updated_at?->toIso8601String() !== $this->reviewingItemVersion) {
+            throw ValidationException::withMessages([
+                'manualRate' => __('Someone else changed this item while you were reviewing it. Close and reopen it to see the latest rate.'),
+            ]);
+        }
+    }
+
+    /**
+     * Ask the BOQ owner about an item's rate instead of accepting or rejecting it:
+     * creates a follow-up on the project (assigned to the BOQ owner) and records it.
+     */
+    public function requestClarification(int $itemId, \App\Services\NotificationDispatcher $dispatcher): void
+    {
+        $boq = $this->authorisedBoq('boq.edit');
+        $item = $this->itemForBoq($boq, $itemId);
+        $reason = trim($this->validate(['clarifyReason' => ['required', 'string', 'min:3', 'max:2000']], [], ['clarifyReason' => __('question')])['clarifyReason']);
+
+        $user = auth()->user();
+        $boq->loadMissing('project');
+        $assignee = $boq->owner_id ?? $boq->project?->user_id ?? $user->id;
+        if ($boq->project && ! $boq->project->isAccessibleTo(\App\Models\User::find($assignee) ?? $user)) {
+            $assignee = $user->id;
+        }
+
+        $followUp = \App\Models\FollowUp::create([
+            'organisation_id' => $boq->project?->organisation_id,
+            'project_id' => $boq->project_id,
+            'boq_id' => $boq->id,
+            'title' => \Illuminate\Support\Str::limit(__('Clarify rate: :item', ['item' => $item->item_code ?: $item->description]), 250),
+            'notes' => $reason,
+            'assigned_to' => $assignee,
+            'created_by' => $user->id,
+            'due_date' => now()->addDays(3)->toDateString(),
+            'status' => \App\Models\FollowUp::OPEN,
+        ]);
+
+        \App\Support\Activity::record('boq_item.clarification_requested', $item, \App\Support\Activity::boqRef($boq->id), null, ['question' => $reason, 'follow_up_id' => $followUp->id]);
+
+        if ($assignee !== $user->id && ($recipient = \App\Models\User::find($assignee))) {
+            $dispatcher->notify(
+                user: $recipient,
+                category: 'approvals',
+                type: 'boq',
+                title: __('Rate clarification requested'),
+                message: __(':name asked about ":item" on :boq: :question', ['name' => $user->name, 'item' => \Illuminate\Support\Str::limit((string) $item->description, 80), 'boq' => $boq->name, 'question' => $reason]),
+                data: ['boq_id' => $boq->id, 'boq_item_id' => $item->id, 'follow_up_id' => $followUp->id],
+                url: route('boqs.show', $boq),
+                dedupeKey: "boq-clarify-{$followUp->id}",
+            );
+        }
+
+        $this->closeEditor();
+        session()->flash('status', __('Clarification requested. A follow-up was added to the project.'));
+    }
+
     private function markReviewed(
         BoqItem $item,
         float $rate,
@@ -1461,7 +1589,12 @@ class Show extends Component
             return;
         }
 
+        $started = microtime(true);
         $result = $importer->apply($this->boq, $this->estimatePlan);
+        \App\Support\Activity::record('boq.estimates_imported', $this->boq, \App\Support\Activity::boqRef($this->boq->id), null, [
+            'kind' => 'estimates', 'updated' => $result['updated'], 'locked' => $result['locked'],
+            'rows' => count($this->estimatePlan), 'duration_ms' => (int) round((microtime(true) - $started) * 1000),
+        ], $this->boq->organisation_id);
         $unmatched = count($this->estimateUnmatched);
         $this->cancelEstimates();
 
@@ -1480,6 +1613,33 @@ class Show extends Component
     {
         $this->estimatePlan = null;
         $this->estimateUnmatched = [];
+    }
+
+    /**
+     * Effect of the rate being typed on the line and the BOQ total, using the same
+     * rule as BoqTotals (approved, else reviewed, else suggested rate).
+     *
+     * @return array{current_rate: ?float, new_rate: ?float, line_current: float, line_new: ?float, boq_current: float, boq_new: ?float}
+     */
+    private function reviewImpact(BoqItem $item): array
+    {
+        $quantity = (float) $item->quantity;
+        $current = $item->approved_rate ?? $item->reviewed_rate ?? $item->ai_suggested_rate;
+        $current = $current !== null ? (float) $current : null;
+        $new = is_numeric($this->manualRate) ? (float) $this->manualRate : null;
+
+        $lineCurrent = round($quantity * ($current ?? 0), 2);
+        $lineNew = $new !== null ? round($quantity * $new, 2) : null;
+        $boqCurrent = (float) app(\App\Services\BoqTotals::class)->forBoq($this->boq)['generated_total'];
+
+        return [
+            'current_rate' => $current,
+            'new_rate' => $new,
+            'line_current' => $lineCurrent,
+            'line_new' => $lineNew,
+            'boq_current' => $boqCurrent,
+            'boq_new' => $lineNew !== null ? round($boqCurrent - $lineCurrent + $lineNew, 2) : null,
+        ];
     }
 
     public function render()
@@ -1675,6 +1835,8 @@ class Show extends Component
 
                 'itemStats' =>
                     $itemStats,
+
+                'reviewImpact' => $reviewModalItem ? $this->reviewImpact($reviewModalItem) : null,
 
                 'adjustPreview' => $this->showBulkAdjust && is_numeric($this->adjustPercent) && abs((float) $this->adjustPercent) <= 500
                     ? app(\App\Services\BoqItemReview::class)->previewAdjustment($this->boq, array_map('intval', $this->selected), (float) $this->adjustPercent)

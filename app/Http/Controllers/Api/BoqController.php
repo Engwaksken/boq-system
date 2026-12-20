@@ -310,7 +310,7 @@ class BoqController extends Controller
         abort_unless($this->canAccess($boqItem->boq, $user->id, $user->organisation_id), 403);
         abort_unless($user->hasPermission('boq.edit'), 403);
         if ($boqItem->status === 'approved') {
-            return response()->json(['success' => false, 'message' => 'This item is approved, so its rate cannot be changed.'], 422);
+            return response()->json(['success' => false, 'message' => 'This item is approved, so its rate cannot be changed. Create a BOQ revision to change it.'], 422);
         }
         $validated = $request->validate(['location' => ['required', 'string', 'max:255']]);
         $result = $gemini->suggest(['description' => $boqItem->description, 'unit' => $boqItem->unit], $validated['location'], $boqItem->currency);

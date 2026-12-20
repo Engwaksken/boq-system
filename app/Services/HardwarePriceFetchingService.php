@@ -748,11 +748,13 @@ PROMPT;
             return 'updated';
         }
 
+        // A new AI-collected price waits for a person to check it before BOQ pricing uses it.
         $created = HardwarePrice::create([
             ...$priceData,
             'organisation_id' =>
                 $organisationId,
             'last_verified_at' => now(),
+            'review_status' => HardwarePrice::REVIEW_PENDING,
         ]);
 
         $this->recordHistory($created, $organisationId);

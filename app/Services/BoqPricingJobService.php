@@ -140,7 +140,7 @@ class BoqPricingJobService
         $resetCount = $job->items()
             ->where('pricing_status', 'failed')
             ->update([
-                'pricing_status' => 'pending',
+                'pricing_status' => 'unpriced',
                 'pricing_error' => null,
                 'batch_number' => null,
             ]);

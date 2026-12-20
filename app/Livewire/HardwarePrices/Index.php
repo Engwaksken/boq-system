@@ -68,6 +68,11 @@ class Index extends Component
 
     public ?int $editingId = null;
 
+    /** Possible duplicates found when adding a price; saving again confirms it is new. */
+    public array $possibleDuplicates = [];
+
+    public bool $duplicateConfirmed = false;
+
     public bool $showForm = false;
 
     public array $form = [];
@@ -246,6 +251,8 @@ class Index extends Component
 
     public function createPrice(): void
     {
+        $this->possibleDuplicates = [];
+        $this->duplicateConfirmed = false;
         $this->managementUser();
 
         $this->resetForm();
@@ -308,6 +315,11 @@ class Index extends Component
             'source_reference' =>
                 $price->source_reference,
 
+            'material_code' => $price->material_code,
+            'valid_until' => $price->valid_until?->toDateString(),
+            'tax_inclusive' => $price->tax_inclusive === null ? '' : ($price->tax_inclusive ? '1' : '0'),
+            'delivery_terms' => $price->delivery_terms,
+
             'fetched_at' =>
                 $price
                     ->fetched_at
@@ -326,11 +338,36 @@ class Index extends Component
         $this->showForm = true;
     }
 
+    public function updatedForm(): void
+    {
+        // Any change to the form needs the duplicate check again.
+        $this->duplicateConfirmed = false;
+        $this->possibleDuplicates = [];
+    }
+
     public function save(
         HardwarePriceManager $manager
     ): void {
         $user =
             $this->managementUser();
+
+        if (! $this->editingId && ! $this->duplicateConfirmed) {
+            $matches = app(\App\Services\PriceDuplicateFinder::class)
+                ->similarTo($this->form, HardwarePrice::ownerOrganisationFor($user));
+
+            if ($matches->isNotEmpty()) {
+                $this->possibleDuplicates = $matches->map(fn ($match) => [
+                    'id' => $match['price']->id,
+                    'item_name' => $match['price']->item_name,
+                    'price' => (float) $match['price']->price,
+                    'currency' => $match['price']->currency,
+                    'similarity' => $match['similarity'],
+                ])->all();
+                $this->duplicateConfirmed = true;
+
+                return;
+            }
+        }
 
         try {
             if ($this->editingId) {
@@ -383,6 +420,8 @@ class Index extends Component
 
     public function cancelForm(): void
     {
+        $this->possibleDuplicates = [];
+        $this->duplicateConfirmed = false;
         $this->showForm = false;
 
         $this->resetForm();
@@ -414,6 +453,25 @@ class Index extends Component
         }
 
         $this->finishBulkAction($prices->count(), $active ? 'activated' : 'deactivated', 'hardware-price-message');
+    }
+
+    /** Mark the selected AI-collected prices as checked, so BOQ pricing can use them. */
+    public function bulkVerify(): void
+    {
+        $user = $this->managementUser();
+
+        $count = HardwarePrice::query()
+            ->manageableBy($user)
+            ->whereKey($this->selectedIds())
+            ->where('review_status', HardwarePrice::REVIEW_PENDING)
+            ->update([
+                'review_status' => HardwarePrice::REVIEW_VERIFIED,
+                'reviewed_by' => $user->id,
+                'reviewed_at' => now(),
+                'last_verified_at' => now(),
+            ]);
+
+        $this->finishBulkAction($count, 'marked as reviewed', 'hardware-price-message');
     }
 
     public function bulkBookmark(): void
@@ -470,57 +528,113 @@ class Index extends Component
         );
     }
 
-    public function importCsv(
-        HardwarePriceCsvImporter $importer
-    ): void {
-        $user =
-            $this->managementUser();
+    /** Import panel: upload → preview (nothing saved) → confirm. */
+    public bool $showImport = false;
 
-        $this->validate([
-            'csvFile' => [
-                'required',
-                'file',
-                'max:5120',
-                'extensions:csv,txt',
-            ],
-        ]);
+    /** Dry-run result shown before importing. */
+    public ?array $importPreview = null;
+
+    /** Rows the user unticked in the preview (left out of the import). */
+    public array $skipRows = [];
+
+    public function openImport(): void
+    {
+        $this->managementUser();
+        $this->reset(['csvFile', 'importPreview', 'importSummary', 'skipRows']);
+        $this->resetValidation();
+        $this->showImport = true;
+    }
+
+    /** Read the file and show what would be created, updated, skipped or rejected. */
+    public function previewCsv(HardwarePriceCsvImporter $importer): void
+    {
+        $user = $this->managementUser();
+        $this->validate(['csvFile' => ['required', 'file', 'max:5120', 'extensions:csv,txt']]);
 
         try {
-            $this->importSummary =
-                $importer->import(
-                    $this
-                        ->csvFile
-                        ->getRealPath(),
-                    HardwarePrice::ownerOrganisationFor($user)
-                );
-
-            $this->csvFile = null;
-        } catch (
-            RuntimeException $exception
-        ) {
-            $this->addError(
-                'csvFile',
-                $exception->getMessage()
-            );
+            $this->importPreview = $importer->import($this->csvFile->getRealPath(), HardwarePrice::ownerOrganisationFor($user), dryRun: true);
+            $this->skipRows = [];
+        } catch (RuntimeException $exception) {
+            $this->addError('csvFile', $exception->getMessage());
         }
+    }
+
+    /** Import the previewed file, leaving out unticked rows and rows with errors. */
+    public function importCsv(HardwarePriceCsvImporter $importer): void
+    {
+        $user = $this->managementUser();
+        abort_if($this->importPreview === null || $this->csvFile === null, 422);
+
+        $started = microtime(true);
+        try {
+            $this->importSummary = $importer->import(
+                $this->csvFile->getRealPath(),
+                HardwarePrice::ownerOrganisationFor($user),
+                skipRows: array_values(array_map('intval', $this->skipRows)),
+            );
+        } catch (RuntimeException $exception) {
+            $this->addError('csvFile', $exception->getMessage());
+
+            return;
+        }
+
+        \App\Support\Activity::record(
+            count($this->importSummary['errors']) > 0 && ($this->importSummary['created'] + $this->importSummary['updated']) === 0 ? 'import.failed' : 'import.completed',
+            null, null, null, [
+                'kind' => 'price_csv',
+                'rows' => $this->importSummary['created'] + $this->importSummary['updated'],
+                'created' => $this->importSummary['created'],
+                'updated' => $this->importSummary['updated'],
+                'skipped' => $this->importSummary['skipped'],
+                'failed' => count($this->importSummary['errors']),
+                'duration_ms' => (int) round((microtime(true) - $started) * 1000),
+            ],
+        );
+
+        $this->reset(['csvFile', 'importPreview', 'skipRows']);
+        session()->flash('hardware-price-message', __(':created created, :updated updated, :skipped skipped, :failed with errors.', [
+            'created' => $this->importSummary['created'], 'updated' => $this->importSummary['updated'],
+            'skipped' => $this->importSummary['skipped'], 'failed' => count($this->importSummary['errors']),
+        ]));
+    }
+
+    public function downloadImportErrors()
+    {
+        $this->managementUser();
+        $errors = $this->importSummary['errors'] ?? $this->importPreview['errors'] ?? [];
+
+        return response()->streamDownload(fn () => print HardwarePriceCsvImporter::errorsCsv($errors), 'price-import-corrections.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function downloadCsvTemplate()
     {
         $this->managementUser();
 
-        $header =
-            'item_name,brand,category,price_type,specification,unit,price,currency,supplier,location,source_url,source_reference,fetched_at,is_active';
+        $guide = HardwarePriceCsvImporter::fieldGuide();
 
-        return response()->streamDownload(
-            fn () =>
-                print $header."\n",
-            'hardware-factory-prices-template.csv',
-            [
-                'Content-Type' =>
-                    'text/csv',
-            ]
-        );
+        return response()->streamDownload(function () use ($guide) {
+            $out = fopen('php://output', 'wb');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, array_column($guide, 0), ',', '"', '');
+            fputcsv($out, \App\Support\CsvSafe::row(array_column($guide, 3)), ',', '"', '');
+            fclose($out);
+        }, 'hardware-factory-prices-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** Column definitions for the template: name, required, meaning, example. */
+    public function downloadFieldGuide()
+    {
+        $this->managementUser();
+
+        return response()->streamDownload(function () {
+            $out = fopen('php://output', 'wb');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['column', 'required', 'meaning', 'example'], ',', '"', '');
+            foreach (HardwarePriceCsvImporter::fieldGuide() as $row) {
+                fputcsv($out, \App\Support\CsvSafe::row($row), ',', '"', '');
+            }
+            fclose($out);
+        }, 'hardware-prices-field-guide.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     /**
@@ -586,6 +700,11 @@ class Index extends Component
                             'is_active',
                             true
                         )
+                )
+                // AI-collected prices waiting for a person to check them.
+                ->when(
+                    $canManage && $this->status === 'review',
+                    fn ($query) => $query->where('review_status', HardwarePrice::REVIEW_PENDING)
                 )
                 ->when(
                     $canManage
@@ -858,6 +977,10 @@ class Index extends Component
             'region' => '',
             'source_url' => '',
             'source_reference' => '',
+            'material_code' => '',
+            'valid_until' => '',
+            'tax_inclusive' => '',
+            'delivery_terms' => '',
             'fetched_at' =>
                 now()->format(
                     'Y-m-d\TH:i'

@@ -16,6 +16,21 @@
         </x-slot:actions>
     </x-ui.page-header>
 
+    @if($sinceLastVisit > 0)
+        <x-ui.alert type="info" :title="trans_choice(':count price changed since your last visit|:count prices changed since your last visit', $sinceLastVisit, ['count' => $sinceLastVisit])">
+            {{ __('Last visit: :date', ['date' => \App\Support\Format::date($lastVisitAt, true)]) }}
+        </x-ui.alert>
+    @endif
+
+    <div class="boq-segmented" role="radiogroup" aria-label="{{ __('Type of change') }}">
+        @foreach(['changed' => __('Price changed'), 'new' => __('New prices'), 'unavailable' => __('No longer available')] as $value => $label)
+            <label class="{{ $kind === $value ? 'is-active' : '' }} cursor-pointer">
+                <input type="radio" wire:model.live="kind" value="{{ $value }}" class="sr-only">
+                {{ $label }} <span class="tabular-nums text-slate-500">({{ \App\Support\Format::number($kindCounts[$value] ?? 0, 0) }})</span>
+            </label>
+        @endforeach
+    </div>
+
     <div class="boq-stats-grid">
         <x-stat-card
             :label="__('Items changed')"

@@ -18,6 +18,8 @@
         $canPrices ? ['route' => route('hardware-prices.index'), 'icon' => 'fa-magnifying-glass', 'label' => __('Search Materials'), 'hint' => __('Find current hardware and factory prices.')] : null,
         $canPrices ? ['route' => route('hardware-prices.changes'), 'icon' => 'fa-arrow-trend-up', 'label' => __('Review Price Changes'), 'hint' => __('See which supplier prices moved and by how much.')] : null,
         $canPrices ? ['route' => route('hardware-prices.compare'), 'icon' => 'fa-scale-balanced', 'label' => __('Compare Prices'), 'hint' => __('Side-by-side hardware and factory prices.')] : null,
+        $canProjects && $user?->hasPermission('reports.view') ? ['route' => route('reports.actions'), 'icon' => 'fa-list-check', 'label' => __('Follow-ups & Deadlines'), 'hint' => __('Assign, reschedule and track open work across projects.')] : null,
+        $canProjects && $user?->hasPermission('reports.view') ? ['route' => route('reports.projects'), 'icon' => 'fa-folder-tree', 'label' => __('Project Summary'), 'hint' => __('Status, review progress and totals for every project.')] : null,
         $canSubscriptions ? ['route' => route('plans.index'), 'icon' => 'fa-layer-group', 'label' => __('View Plans'), 'hint' => __('Upgrade for more BOQs and features.')] : null,
     ]));
 @endphp
@@ -37,6 +39,33 @@
             <x-ui.button icon="fa-file-circle-plus" :href="route('boqs.create')">{{ __('New BOQ') }}</x-ui.button>
         </x-slot:actions>
     </x-ui.page-header>
+
+    {{-- Getting started: shown until every step is done --}}
+    @if($checklist)
+        @php($doneSteps = collect($checklist)->where('done', true)->count())
+        <x-ui.collapse-card key="dashboard-getting-started" :title="__('Getting started')" icon="fa-flag-checkered"
+            :subtitle="__(':done of :total steps done', ['done' => $doneSteps, 'total' => count($checklist)])">
+            @if($canCreateSample)
+                <x-slot:actions>
+                    <x-ui.button variant="secondary" icon="fa-wand-magic-sparkles" wire:click="createSampleProject" loading="createSampleProject" :title="__('Creates a labelled sample project with a small BOQ you can practise on')">{{ __('Try a sample project') }}</x-ui.button>
+                </x-slot:actions>
+            @endif
+            <ol class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                @foreach($checklist as $step)
+                    <li class="flex items-start gap-3 rounded-lg border px-3 py-2 {{ $step['done'] ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200' }}">
+                        <i class="fas {{ $step['done'] ? 'fa-circle-check text-emerald-600' : 'fa-circle text-slate-300' }} mt-0.5" aria-hidden="true"></i>
+                        <span class="min-w-0">
+                            <span class="block text-sm font-semibold {{ $step['done'] ? 'text-emerald-800 line-through' : 'text-slate-900' }}">
+                                @if(! $step['done'] && $step['url'])<a href="{{ $step['url'] }}" class="boq-table-link">{{ $step['label'] }}</a>@else{{ $step['label'] }}@endif
+                                <span class="sr-only">{{ $step['done'] ? __('done') : __('to do') }}</span>
+                            </span>
+                            <span class="block text-xs text-slate-500">{{ $step['hint'] }}</span>
+                        </span>
+                    </li>
+                @endforeach
+            </ol>
+        </x-ui.collapse-card>
+    @endif
 
     {{-- At a glance --}}
     <div class="boq-stats-grid">
@@ -165,6 +194,9 @@
                                                         @endif
                                                         @if($record['due'])
                                                             <span><i class="fas fa-calendar" aria-hidden="true"></i> {{ \App\Support\Format::date($record['due']) }}</span>
+                                                        @endif
+                                                        @if(! empty($record['action']))
+                                                            <a href="{{ $record['action']['url'] }}" class="boq-link-button"><i class="fas fa-pen text-[10px]" aria-hidden="true"></i> {{ $record['action']['label'] }}</a>
                                                         @endif
                                                     </span>
                                                 </li>

@@ -280,11 +280,11 @@ class SupplierCsvImporter
         fputcsv($handle, ['Line', ...self::HEADERS, 'Errors']);
 
         foreach ($rows as $row) {
-            fputcsv($handle, [
+            fputcsv($handle, \App\Support\CsvSafe::row([
                 $row['line'] ?? '', $row['name'] ?? '', $row['contact_name'] ?? '', $row['phone'] ?? '', $row['email'] ?? '',
                 $row['website_url'] ?? '', $row['country'] ?? '', $row['location'] ?? '', $row['address'] ?? '',
                 $row['type'] ?? '', $row['status'] ?? '', $row['notes'] ?? '', implode('; ', $row['errors'] ?? []),
-            ]);
+            ]));
         }
 
         rewind($handle);
